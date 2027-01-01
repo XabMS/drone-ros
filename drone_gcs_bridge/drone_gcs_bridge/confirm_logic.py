@@ -13,7 +13,7 @@ sustituye a payload_manager ni a drop_guard: ellos siguen comprobando la zona po
 import math
 import unicodedata
 from dataclasses import dataclass
-from typing import Optional
+from typing import Dict, List, Optional, Tuple
 
 MAV_CMD_USER_1 = 31010
 COMPONENT_ID = 191  # companion (DOC-06 §4)
@@ -105,6 +105,20 @@ def announcement(view: PayloadView) -> str:
 def rejection_text(reason: str) -> str:
     """STATUSTEXT con el motivo por el que se rechazó una confirmación (cabe entero en 50 caracteres)."""
     return ascii_text(f'RECHAZO: {reason}')
+
+
+def is_recent(received_s: Optional[float], now_s: float, max_age_s: float) -> bool:
+    return received_s is not None and now_s - received_s <= max_age_s
+
+
+def health_changes(previous: Dict[str, bool], current: Dict[str, bool]) -> List[Tuple[str, bool]]:
+    """STATUSTEXT por cada nodo que cambia de estado, como (texto, es_aviso). Un nodo nuevo solo cuenta si está caído."""
+    texts = []
+    for name, healthy in current.items():
+        if previous.get(name, True) != healthy:
+            state = 'RECUPERADO' if healthy else 'INACTIVO'
+            texts.append((ascii_text(f'NODO {state}: {name}'), not healthy))
+    return texts
 
 
 def outcome_text(zone_id: str, last_result: int) -> str:

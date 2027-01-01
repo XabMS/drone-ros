@@ -9,6 +9,7 @@
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>drone_interfaces</exec_depend>
+  <exec_depend>drone_mission</exec_depend>
   <exec_depend>drone_payload</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>

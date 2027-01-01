@@ -108,3 +108,22 @@ def test_outcome_text_names_every_result():
     assert logic.outcome_text('z1', 3) == 'SUELTA z1: SIN CONFIRMACION'
     assert logic.outcome_text('z1', 4) == 'SUELTA z1: CARGA NO LIBERADA'
     assert logic.outcome_text('z1', 99) == 'SUELTA z1: ?'
+
+
+def test_heartbeat_needs_a_recent_mission_state():
+    assert not logic.is_recent(None, 10.0, 2.0)
+    assert logic.is_recent(8.5, 10.0, 2.0)
+    assert not logic.is_recent(7.9, 10.0, 2.0)
+
+
+def test_health_changes_are_reported_once():
+    ok, down = {'mission_manager': True}, {'mission_manager': False}
+    assert logic.health_changes({}, ok) == []
+    assert logic.health_changes({}, down) == [('NODO INACTIVO: mission_manager', True)]
+    assert logic.health_changes(down, down) == []
+    assert logic.health_changes(down, ok) == [('NODO RECUPERADO: mission_manager', False)]
+
+
+def test_health_text_fits_the_longest_node_name():
+    (text, _), = logic.health_changes({}, {'pilot_confirm_bridge': False})
+    assert text.endswith('pilot_confirm_bridge')
