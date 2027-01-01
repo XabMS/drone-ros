@@ -13,7 +13,7 @@ Software de a bordo y de misión del dron de reparto urbano de última milla, so
 | --- | --- |
 | `drone_core/` | Librería C++ sin ROS: geodesia, geometría, configuración por ciudad, validación de misiones. Incluye `drone_validate` y `drone_fcu_plan`, que imprime lo que se cargaría en PX4 |
 | `drone_interfaces/` | Mensajes, servicios y acción del ICD |
-| `drone_mission/` | `MissionStateMachine` y los nodos `config_manager` y `mission_manager`. En DROP pide la suelta a `payload_manager`; con `simulated_drop:=true` la simula (S2) |
+| `drone_mission/` | `MissionStateMachine` y los nodos `config_manager`, `mission_manager` y `health_monitor` (vigila los nodos y ordena el regreso si `mission_manager` cae en vuelo). En DROP pide la suelta a `payload_manager`; con `simulated_drop:=true` la simula (S2) |
 | `drone_payload/` | Suelta de carga: `PayloadStateMachine` (C++ puro) y el nodo `payload_manager` (acción `DropPayload`, confirmación del piloto, sensor de carga) |
 | `drone_gcs_bridge/` | Puente con tierra: la confirmación de suelta del piloto llega por MAVLink (`MAV_CMD_USER_1` al componente 191, con el hash de la zona) y se reenvía a `payload_manager`; avisa al piloto por STATUSTEXT |
 | `drone_fcu_loader/` | Carga en PX4 por MAVLink la geovalla, la misión y los parámetros de contención, y verifica su relectura antes de armar (SR-MSN-003). Incluye `s4.launch.py`, que arranca todos los nodos |
@@ -42,7 +42,7 @@ Para compilar por libre, hace falta ROS 2 Jazzy, `px4_msgs` en el workspace, `li
 
 ```bash
 colcon build --symlink-install
-colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader && colcon test-result --verbose   # 193 tests: 80 de drone_core y drone_mission + 37 de drone_payload + 45 de drone_gcs_bridge + 31 de drone_fcu_loader
+colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader && colcon test-result --verbose   # 207 tests: 91 de drone_core y drone_mission + 37 de drone_payload + 48 de drone_gcs_bridge + 31 de drone_fcu_loader
 ```
 
 Validar una ciudad y una misión sin arrancar nada:

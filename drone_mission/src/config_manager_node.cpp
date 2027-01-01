@@ -4,6 +4,7 @@
 // Parámetros: ops_dir (directorio de ops/), city (nombre de la ciudad).
 // Servicio:   ~/reload (std_srvs/Trigger) vuelve a leer los ficheros.
 
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -35,6 +36,8 @@ public:
       });
 
     load_and_publish();
+    // Se repite para que health_monitor vea que el nodo sigue activo (SR-MSN-009)
+    timer_ = create_wall_timer(std::chrono::seconds(1), [this]() {pub_->publish(last_);});
   }
 
 private:
@@ -53,6 +56,7 @@ private:
     for (const auto & dz : r.config.drop_zones) {
       msg.drop_zone_ids.push_back(dz.id);
     }
+    last_ = msg;
     pub_->publish(msg);
 
     if (r.ok) {
@@ -71,6 +75,8 @@ private:
     return r.ok;
   }
 
+  drone_interfaces::msg::ActiveConfig last_;
+  rclcpp::TimerBase::SharedPtr timer_;
   std::string ops_dir_;
   std::string city_;
   rclcpp::Publisher<drone_interfaces::msg::ActiveConfig>::SharedPtr pub_;

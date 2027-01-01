@@ -3,18 +3,21 @@
 Solo traduce: la decisión de soltar sigue en payload_manager (que pide su propia comprobación) y en drop_guard.
 
 - Anuncia al piloto que el dron espera su confirmación (STATUSTEXT, repetido cada announce_period_s por si se pierde
-  en el enlace LTE) y, al terminar la suelta, su resultado. Emite también un latido y la fase como NAMED_VALUE_INT.
+  en el enlace LTE) y, al terminar la suelta, su resultado. Emite también la fase como NAMED_VALUE_INT.
+- Emite el latido del companion que vigila PX4, solo mientras mission_manager publica su estado (SR-MSN-006).
+- Avisa al piloto de los nodos que health_monitor da por inactivos y del regreso que ordena (SR-MSN-009).
 - Recibe MAV_CMD_USER_1 dirigido al componente 191, lo valida contra la zona anunciada y llama a
   payload_manager ~/confirm. Responde con COMMAND_ACK.
 
-Parámetros: mavlink_url (por defecto el enlace onboard de PX4 SITL), state_max_age_s, announce_period_s.
+Parámetros: mavlink_url (por defecto el enlace onboard de PX4 SITL), state_max_age_s, announce_period_s,
+mission_max_age_s, health_max_age_s.
 """
 
 import time
-from typing import Optional
+from typing import Dict, Optional
 
 import rclpy
-from drone_interfaces.msg import PayloadState
+from drone_interfaces.msg import HealthStatus, MissionState, NodeHealth, PayloadState
 from drone_interfaces.srv import ConfirmDrop
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -30,7 +33,14 @@ class PilotConfirmBridge(Node):
         self.max_age_s = self.declare_parameter('state_max_age_s', 3.0).value
         self.announce_period_s = self.declare_parameter('announce_period_s', 10.0).value
 
+        self.mission_max_age_s = self.declare_parameter('mission_max_age_s', 2.0).value
+        self.health_max_age_s = self.declare_parameter('health_max_age_s', 3.0).value
+
         self.link = ConfirmLink(url)
+        self.mission_rx_s: Optional[float] = None
+        self.health_rx_s: Optional[float] = None
+        self.nodes_ok: Dict[str, bool] = {}
+        self.return_ordered = False
         self.view: Optional[logic.PayloadView] = None
         self.prev_phase = logic.PHASE_IDLE
         self.last_announce_s = 0.0
@@ -38,6 +48,13 @@ class PilotConfirmBridge(Node):
         self.create_subscription(
             PayloadState, '/drone/payload/state', self.on_state,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.create_subscription(
+            MissionState, '/drone/mission/state', self.on_mission,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE))
+        self.create_subscription(
+            HealthStatus, '/drone/health/status', self.on_health,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE))
+        self.beat_pub = self.create_publisher(NodeHealth, '/drone/health/beat', 1)
         self.confirm_client = self.create_client(ConfirmDrop, '/payload_manager/confirm')
         self.create_timer(0.05, self.poll)
         self.create_timer(1.0, self.beat)
@@ -52,13 +69,35 @@ class PilotConfirmBridge(Node):
             self.link.send_statustext(logic.outcome_text(msg.zone_id, msg.last_result), severity)
         self.prev_phase = msg.phase
 
+    def on_mission(self, _msg: MissionState) -> None:
+        self.mission_rx_s = time.monotonic()
+
+    def on_health(self, msg: HealthStatus) -> None:
+        nodes = {n.name: n.healthy for n in msg.nodes}
+        nodes['health_monitor'] = True
+        self.health_rx_s = time.monotonic()
+        self.report_nodes(nodes)
+        if msg.return_ordered and not self.return_ordered:
+            self.link.send_statustext('REGRESO: mission_manager inactivo', SEVERITY_WARNING)
+        self.return_ordered = msg.return_ordered
+
+    def report_nodes(self, nodes: Dict[str, bool]) -> None:
+        for text, warning in logic.health_changes(self.nodes_ok, nodes):
+            self.link.send_statustext(text, SEVERITY_WARNING if warning else SEVERITY_INFO)
+        self.nodes_ok = {**self.nodes_ok, **nodes}
+
     def announce(self) -> None:
         if self.view is not None:
             self.link.send_statustext(logic.announcement(self.view), SEVERITY_WARNING)
             self.last_announce_s = time.monotonic()
 
     def beat(self) -> None:
-        self.link.send_heartbeat()
+        now = time.monotonic()
+        if logic.is_recent(self.mission_rx_s, now, self.mission_max_age_s):
+            self.link.send_heartbeat()
+        if self.health_rx_s is not None and not logic.is_recent(self.health_rx_s, now, self.health_max_age_s):
+            self.report_nodes({'health_monitor': False})
+        self.beat_pub.publish(NodeHealth(name='pilot_confirm_bridge', healthy=True))
         self.link.send_phase(self.view.phase if self.view is not None else logic.PHASE_IDLE)
         waiting = self.view is not None and self.view.phase == logic.PHASE_WAITING_CONFIRMATION
         if waiting and time.monotonic() - self.last_announce_s >= self.announce_period_s:

@@ -32,8 +32,17 @@ target_link_libraries(mission_manager mission_state_machine rclcpp::rclcpp rclcp
   ${px4_msgs_TARGETS} ${drone_interfaces_TARGETS})
 target_compile_options(mission_manager PRIVATE ${WARNINGS})
 
-install(TARGETS config_manager mission_manager DESTINATION lib/${PROJECT_NAME})
-install(TARGETS mission_state_machine ARCHIVE DESTINATION lib LIBRARY DESTINATION lib)
+# Vigilancia de nodos en un proceso propio: sobrevive a la caída de mission_manager (SR-MSN-013-D)
+add_library(health_watch src/health_watch.cpp)
+target_link_libraries(health_watch PUBLIC mission_state_machine)
+target_compile_options(health_watch PRIVATE ${WARNINGS} -Wconversion)
+
+add_executable(health_monitor src/health_monitor_node.cpp)
+target_link_libraries(health_monitor health_watch rclcpp::rclcpp ${px4_msgs_TARGETS} ${drone_interfaces_TARGETS})
+target_compile_options(health_monitor PRIVATE ${WARNINGS})
+
+install(TARGETS config_manager mission_manager health_monitor DESTINATION lib/${PROJECT_NAME})
+install(TARGETS mission_state_machine health_watch ARCHIVE DESTINATION lib LIBRARY DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 
@@ -41,6 +50,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mission_state_machine_test test/mission_state_machine_test.cpp)
   target_link_libraries(mission_state_machine_test mission_state_machine)
+  ament_add_gtest(health_watch_test test/health_watch_test.cpp)
+  target_link_libraries(health_watch_test health_watch)
 endif()
 
 ament_package()

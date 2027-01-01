@@ -1,4 +1,4 @@
-"""Hito S4: los nodos de S3 más fcu_loader. Sin el plan verificado en PX4, mission_manager no deja iniciar.
+"""Hito S4: los nodos de S3 más fcu_loader y health_monitor. Sin el plan verificado en PX4, mission_manager no deja iniciar.
 
     ros2 launch drone_fcu_loader s4.launch.py city:=toulouse mission_id:=tls_demo_01
 
@@ -26,4 +26,5 @@ def generate_launch_description() -> LaunchDescription:
             package='drone_fcu_loader', executable='fcu_loader', name='fcu_loader', output='screen',
             parameters=[{'mavlink_url': LaunchConfiguration('fcu_loader_url')}],
         ),
+        Node(package='drone_mission', executable='health_monitor', name='health_monitor', output='screen'),
     ])
