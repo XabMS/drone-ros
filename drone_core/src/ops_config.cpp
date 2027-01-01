@@ -184,6 +184,9 @@ OpsLoadResult load_ops_config(const std::string & yaml_path)
     c.max_height_agl_m = y["limits"]["max_height_agl_m"].as<double>();
     c.max_route_m = y["limits"]["max_route_m"] ? y["limits"]["max_route_m"].as<double>() : 0.0;
 
+    c.max_ground_speed_mps =
+      y["limits"]["max_ground_speed_mps"] ? y["limits"]["max_ground_speed_mps"].as<double>() : 0.0;
+
     if (!y["geojson"]) {
       r.errors.push_back("Falta la clave 'geojson' en " + yaml_path);
       return r;
@@ -228,6 +231,9 @@ std::vector<std::string> validate_ops_config(const OpsConfig & c)
   }
   if (!(c.max_route_m > 0.0)) {
     e.push_back("max_route_m debe ser positivo");
+  }
+  if (!(c.max_ground_speed_mps > 0.0 && c.max_ground_speed_mps <= kMaxGroundSpeedMps)) {
+    e.push_back("max_ground_speed_mps debe estar en (0, 14] m/s (SR-FMS-011-D)");
   }
   if (!ring_valid(c.operational_volume)) {
     e.push_back("Volumen operacional ausente o no válido");

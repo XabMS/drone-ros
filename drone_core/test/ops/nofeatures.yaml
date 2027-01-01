@@ -9,4 +9,5 @@ hub:
 limits:
   max_height_agl_m: 120
   max_route_m: 10000
+  max_ground_speed_mps: 12
 geojson: nofeatures.geojson

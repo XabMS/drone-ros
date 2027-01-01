@@ -110,6 +110,9 @@ FcuPlan build_fcu_plan(const MissionPlan & plan, const MissionValidation & valid
   // Contención y contingencias. Los valores por defecto de PX4 no cumplen estos requisitos
   out.params.push_back(int_param("GF_ACTION", 3));                            // regreso al salir (SR-FMS-001)
   out.params.push_back(real_param("GF_MAX_VER_DIST", cfg.max_height_agl_m));  // altura máxima (SR-FMS-002)
+  // Velocidad máxima (SR-FMS-011-D). MPC_XY_VEL_ALL va antes: si es positivo, PX4 reescribe con él MPC_XY_VEL_MAX
+  out.params.push_back(real_param("MPC_XY_VEL_ALL", -10.0));
+  out.params.push_back(real_param("MPC_XY_VEL_MAX", cfg.max_ground_speed_mps));
   out.params.push_back(int_param("NAV_DLL_ACT", 2));                          // regreso sin C2 (SR-FMS-004)
   out.params.push_back(int_param("COM_LOW_BAT_ACT", 3));                      // batería (SR-FMS-006)
   out.params.push_back(int_param("COM_RCL_EXCEPT", 3));                       // sin RC en Misión y Hold (DOC-06 §5)
