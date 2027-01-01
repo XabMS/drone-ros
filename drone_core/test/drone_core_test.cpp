@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 
+#include "drone_core/fcu_plan.hpp"
 #include "drone_core/geo.hpp"
 #include "drone_core/geometry.hpp"
 #include "drone_core/mission.hpp"
@@ -424,4 +425,97 @@ TEST(OpsConfig, PolygonWithNonFiniteVertexIsInvalid)
   OpsConfig c = load_testville();
   c.operational_volume[2].lat_deg = std::numeric_limits<double>::quiet_NaN();
   EXPECT_TRUE(contains(validate_ops_config(c), "Volumen operacional"));
+}
+
+// ---------------------------------------------------------------- fcu_plan (SR-MSN-003)
+
+namespace
+{
+
+FcuPlan build_good_plan(const OpsConfig & cfg)
+{
+  const MissionPlan m = load_plan("good");
+  const MissionValidation v = validate_mission(m, cfg);
+  EXPECT_TRUE(v.ok);
+  return build_fcu_plan(m, v, cfg);
+}
+
+const FcuParam & param(const FcuPlan & p, const std::string & name)
+{
+  for (const FcuParam & q : p.params) {
+    if (q.name == name) {
+      return q;
+    }
+  }
+  ADD_FAILURE() << "falta " << name;
+  return p.params.front();
+}
+
+}  // namespace
+
+TEST(FcuPlan, FencesAreTheOperationalVolumeAndEveryNoFlyZoneWithoutRepeatedVertex)
+{
+  const OpsConfig cfg = load_testville();
+  const FcuPlan p = build_good_plan(cfg);
+  ASSERT_EQ(p.fences.size(), 1U + cfg.no_fly.size());
+  EXPECT_TRUE(p.fences[0].inclusion);
+  EXPECT_FALSE(p.fences[1].inclusion);
+  EXPECT_EQ(p.fences[0].vertices.size(), 4U);
+  EXPECT_EQ(p.fences[1].vertices.size(), 4U);
+  EXPECT_DOUBLE_EQ(p.fences[0].vertices[0].lat_deg, cfg.operational_volume[0].lat_deg);
+}
+
+TEST(FcuPlan, MissionFollowsTheApprovedRouteAndReturnsWithoutDropCommand)
+{
+  const OpsConfig cfg = load_testville();
+  const FcuPlan p = build_good_plan(cfg);
+  ASSERT_EQ(p.mission.size(), 5U);
+  const uint16_t expected[] = {mav_cmd::kTakeoff, mav_cmd::kWaypoint, mav_cmd::kWaypoint, mav_cmd::kWaypoint,
+    mav_cmd::kReturnToLaunch};
+  for (std::size_t i = 0; i < p.mission.size(); ++i) {
+    EXPECT_EQ(p.mission[i].command, expected[i]) << i;
+  }
+  const DropZone & dz = cfg.drop_zones[0];
+  EXPECT_DOUBLE_EQ(p.mission[1].pos.lat_deg, 43.6080);
+  EXPECT_DOUBLE_EQ(p.mission[2].alt_rel_m, 60.0);
+  EXPECT_DOUBLE_EQ(p.mission[3].pos.lat_deg, dz.center.lat_deg);
+  EXPECT_DOUBLE_EQ(p.mission[3].alt_rel_m, 22.5);
+}
+
+TEST(FcuPlan, ParametersCarryTheDropZoneAndTheContainmentActions)
+{
+  const OpsConfig cfg = load_testville();
+  const FcuPlan p = build_good_plan(cfg);
+  const DropZone & dz = cfg.drop_zones[0];
+  EXPECT_EQ(param(p, "DG_ENABLE").int_value, 1);
+  EXPECT_EQ(param(p, "DG_ZONE_HASH").int_value, static_cast<int32_t>(drop_zone_hash(dz)));
+  EXPECT_NEAR(param(p, "DG_LAT_E7").int_value * 1e-7, dz.center.lat_deg, 1e-7);
+  EXPECT_NEAR(param(p, "DG_LON_E7").int_value * 1e-7, dz.center.lon_deg, 1e-7);
+  EXPECT_DOUBLE_EQ(param(p, "DG_RADIUS").real_value, dz.radius_m);
+  EXPECT_DOUBLE_EQ(param(p, "DG_ALT_MIN").real_value, dz.alt_min_m);
+  EXPECT_DOUBLE_EQ(param(p, "DG_ALT_MAX").real_value, dz.alt_max_m);
+  EXPECT_EQ(param(p, "GF_ACTION").int_value, 3);
+  EXPECT_FALSE(param(p, "GF_MAX_VER_DIST").is_int);
+  EXPECT_DOUBLE_EQ(param(p, "GF_MAX_VER_DIST").real_value, 120.0);
+  EXPECT_EQ(param(p, "NAV_DLL_ACT").int_value, 2);
+  EXPECT_EQ(param(p, "COM_LOW_BAT_ACT").int_value, 3);
+  EXPECT_EQ(param(p, "COM_RCL_EXCEPT").int_value, 3);
+}
+
+TEST(FcuPlan, HashIsStableAndChangesWithFenceRouteAndParameters)
+{
+  const OpsConfig cfg = load_testville();
+  const uint32_t h = build_good_plan(cfg).hash;
+  EXPECT_NE(h, 0U);
+  EXPECT_EQ(build_good_plan(cfg).hash, h);
+
+  OpsConfig c = cfg;
+  c.operational_volume[1].lat_deg += 1e-6;
+  EXPECT_NE(build_good_plan(c).hash, h);
+  c = cfg;
+  c.max_height_agl_m = 110.0;
+  EXPECT_NE(build_good_plan(c).hash, h);
+  MissionPlan m = load_plan("good");
+  m.route[0].lon_deg += 1e-6;
+  EXPECT_NE(build_fcu_plan(m, validate_mission(m, cfg), cfg).hash, h);
 }

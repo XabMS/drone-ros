@@ -72,6 +72,7 @@ struct Params {
   double leg_speed_mps{3.0};         ///< Velocidad conservadora para calcular el tiempo máximo de un tramo
   double leg_timeout_margin_s{30.0};
   bool simulated_drop{false};        ///< true: suelta simulada de S2 (espera drop_wait_s), sin payload_manager
+  bool require_fcu_load{true};       ///< Exige geovalla, misión y parámetros verificados en PX4 (SR-MSN-003)
   double drop_wait_s{5.0};           ///< Solo con simulated_drop
   double drop_timeout_s{180.0};      ///< Espera máxima del resultado de la suelta (mayor que confirm_timeout_s de payload_manager)
   double command_resend_s{5.0};      ///< Reenvío de ARM, TAKEOFF y RTL si PX4 no cambia de modo
@@ -111,6 +112,7 @@ struct Inputs {
   double setpoint_alt_amsl_m{0.0};
   bool payload_ready{false};         ///< payload_manager disponible (solo se exige sin simulated_drop)
   bool drop_guard_ok{false};         ///< drop_guard activo y con la zona de la misión (idem)
+  bool fcu_load_ok{false};           ///< fcu_loader verificó en PX4 el plan de esta misión (solo con require_fcu_load)
   DropResult drop_result{DropResult::NONE};  ///< Resultado de la suelta pedida (la limpia el nodo al pedirla)
 };
 

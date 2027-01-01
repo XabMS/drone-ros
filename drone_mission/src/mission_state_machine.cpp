@@ -89,6 +89,9 @@ std::vector<std::string> MissionStateMachine::preflight_blockers(const Inputs & 
   if (!in.config_ok) {
     b.emplace_back("configuración de operación no válida o distinta de la cargada");
   }
+  if (p_.require_fcu_load && !in.fcu_load_ok) {
+    b.emplace_back("geovalla, misión y parámetros sin verificar en PX4 (fcu_loader)");
+  }
   if (!p_.simulated_drop) {
     if (!in.payload_ready) {
       b.emplace_back("payload_manager no disponible");
