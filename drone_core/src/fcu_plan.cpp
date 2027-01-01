@@ -113,6 +113,8 @@ FcuPlan build_fcu_plan(const MissionPlan & plan, const MissionValidation & valid
   // Velocidad máxima (SR-FMS-011-D). MPC_XY_VEL_ALL va antes: si es positivo, PX4 reescribe con él MPC_XY_VEL_MAX
   out.params.push_back(real_param("MPC_XY_VEL_ALL", -10.0));
   out.params.push_back(real_param("MPC_XY_VEL_MAX", cfg.max_ground_speed_mps));
+  // Después del tope: PX4 recorta el crucero si lo supera
+  out.params.push_back(real_param("MPC_XY_CRUISE", cfg.cruise_speed_mps));
   out.params.push_back(int_param("NAV_DLL_ACT", 2));                          // regreso sin C2 (SR-FMS-004)
   out.params.push_back(int_param("COM_LOW_BAT_ACT", 3));                      // batería (SR-FMS-006)
   out.params.push_back(int_param("COM_RCL_EXCEPT", 3));                       // sin RC en Misión y Hold (DOC-06 §5)

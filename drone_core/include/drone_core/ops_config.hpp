@@ -51,6 +51,7 @@ struct OpsConfig {
   double max_height_agl_m{120.0};
   double max_route_m{0.0};         ///< Longitud máxima ida + vuelta
   double max_ground_speed_mps{0.0};  ///< Velocidad horizontal máxima ordenable (SR-FMS-011-D)
+  double cruise_speed_mps{0.0};    ///< Velocidad de los tramos y del regreso (ConOps §3)
   std::vector<LatLon> operational_volume;
   std::vector<LatLon> contingency_volume;
   std::vector<Corridor> corridors;

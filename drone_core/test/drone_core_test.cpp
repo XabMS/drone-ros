@@ -391,6 +391,17 @@ TEST(OpsConfig, GroundSpeedPlusGustStaysWithinTheSoraLimit)
   }
 }
 
+TEST(OpsConfig, CruiseSpeedCannotExceedTheLimit)
+{
+  OpsConfig c = load_testville();
+  c.cruise_speed_mps = c.max_ground_speed_mps;
+  EXPECT_FALSE(contains(validate_ops_config(c), "cruise_speed_mps"));
+  for (const double bad : {0.0, -5.0, c.max_ground_speed_mps + 0.1, std::numeric_limits<double>::quiet_NaN()}) {
+    c.cruise_speed_mps = bad;
+    EXPECT_TRUE(contains(validate_ops_config(c), "cruise_speed_mps")) << bad;
+  }
+}
+
 TEST(OpsConfig, MoreValidationBranches)
 {
   const OpsConfig base = load_testville();
@@ -510,6 +521,7 @@ TEST(FcuPlan, ParametersCarryTheDropZoneAndTheContainmentActions)
   EXPECT_FALSE(param(p, "GF_MAX_VER_DIST").is_int);
   EXPECT_DOUBLE_EQ(param(p, "GF_MAX_VER_DIST").real_value, 120.0);
   EXPECT_DOUBLE_EQ(param(p, "MPC_XY_VEL_MAX").real_value, 12.0);
+  EXPECT_DOUBLE_EQ(param(p, "MPC_XY_CRUISE").real_value, 11.0);
   EXPECT_LT(param(p, "MPC_XY_VEL_ALL").real_value, 0.0);
   EXPECT_EQ(param(p, "NAV_DLL_ACT").int_value, 2);
   EXPECT_EQ(param(p, "COM_LOW_BAT_ACT").int_value, 3);
