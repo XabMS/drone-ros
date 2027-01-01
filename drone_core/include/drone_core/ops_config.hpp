@@ -36,6 +36,12 @@ struct NamedPoint {
   LatLon point;
 };
 
+/** Velocidad respecto al aire que supone el análisis SORA (DOC-02) y ráfaga máxima de operación (AR-004). */
+constexpr double kMaxAirSpeedMps = 25.0;
+constexpr double kMaxGustMps = 11.0;
+/** Máximo admisible de max_ground_speed_mps: PX4 limita la velocidad respecto al suelo y la ráfaga se suma (SR-FMS-011-D). */
+constexpr double kMaxGroundSpeedMps = kMaxAirSpeedMps - kMaxGustMps;
+
 struct OpsConfig {
   std::string city;
   std::string version;
@@ -44,6 +50,8 @@ struct OpsConfig {
   double hub_alt_m{0.0};           ///< AMSL
   double max_height_agl_m{120.0};
   double max_route_m{0.0};         ///< Longitud máxima ida + vuelta
+  double max_ground_speed_mps{0.0};  ///< Velocidad horizontal máxima ordenable (SR-FMS-011-D)
+  double cruise_speed_mps{0.0};    ///< Velocidad de los tramos y del regreso (ConOps §3)
   std::vector<LatLon> operational_volume;
   std::vector<LatLon> contingency_volume;
   std::vector<Corridor> corridors;

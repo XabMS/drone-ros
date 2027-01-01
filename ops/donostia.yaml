@@ -11,4 +11,6 @@ hub:
 limits:
   max_height_agl_m: 120
   max_route_m: 11000        # ida + vuelta: objetivo de sistema de 5 km de radio (ADR-009)
+  max_ground_speed_mps: 12  # tope de PX4 (SR-FMS-011-D), 14 como mucho
+  cruise_speed_mps: 12      # ConOps §3. Solo en simulación: en el primer ensayo real, 5
 geojson: donostia.geojson
