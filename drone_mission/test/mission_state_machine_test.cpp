@@ -39,6 +39,7 @@ public:
   int drops_received{0};
   bool payload_ready{true};
   bool drop_guard_ok{true};
+  bool fcu_load_ok{true};
   DropResult drop_result{DropResult::NONE};   ///< Lo fija el test para simular la respuesta de payload_manager
   double speed_mps{8.0};
   double e{0.0}, n{0.0}, h{0.0};  // posición local y altura relativa
@@ -142,6 +143,7 @@ public:
     in.setpoint_alt_amsl_m = kHomeAlt + tgt_h_;
     in.payload_ready = payload_ready;
     in.drop_guard_ok = drop_guard_ok;
+    in.fcu_load_ok = fcu_load_ok;
     in.drop_result = drop_result;
     return in;
   }
@@ -734,4 +736,30 @@ TEST(MissionStateMachineDrop, DropResultNames)
   EXPECT_STREQ(to_string(DropResult::NOT_RELEASED), "NOT_RELEASED");
   EXPECT_STREQ(to_string(DropResult::UNAVAILABLE), "UNAVAILABLE");
   EXPECT_STREQ(to_string(static_cast<DropResult>(99)), "?");
+}
+
+// --- Carga verificada en PX4 (SR-MSN-003, hito S4) -----------------------------------------------
+
+TEST(MissionStateMachineFcuLoad, StartBlockedUntilThePlanIsVerifiedInPx4)
+{
+  Harness hx;
+  hx.v.fcu_load_ok = false;
+  hx.tick();
+  std::string msg;
+  EXPECT_FALSE(hx.sm.request_start(msg));
+  EXPECT_NE(msg.find("fcu_loader"), std::string::npos) << msg;
+
+  hx.v.fcu_load_ok = true;
+  hx.tick();
+  EXPECT_TRUE(hx.sm.request_start(msg)) << msg;
+}
+
+TEST(MissionStateMachineFcuLoad, LosingTheVerificationInFlightDoesNotInterruptTheMission)
+{
+  Harness hx;
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::CRUISE, 100.0));
+  hx.v.fcu_load_ok = false;
+  hx.run_until([] {return false;}, 5.0);
+  EXPECT_EQ(hx.sm.state(), State::CRUISE);
 }
