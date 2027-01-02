@@ -1,4 +1,4 @@
-# Parámetros de mission_manager (hitos S2 y S3). Los directorios se sobrescriben desde el launch.
+# Parámetros de mission_manager (hitos S2 a S6). Los directorios se sobrescriben desde el launch.
 mission_manager:
   ros__parameters:
     acceptance_radius_m: 3.0     # llegada a un punto: distancia horizontal
@@ -11,6 +11,26 @@ mission_manager:
     require_fcu_load: true       # no inicia sin geovalla, misión y parámetros verificados en PX4 (SR-MSN-003)
     require_fts: true            # no inicia sin el FTS armado y sano, y regresa si falla en vuelo (SR-MSN-010, 015-D)
     fts_fail_s: 1.0              # en vuelo, FTS no sano durante más de esto: regreso
+    require_energy: true         # no inicia sin batería para la misión más la reserva ni con viento excesivo, y regresa si falla
+    energy_fail_s: 3.0           # en vuelo, batería justa o viento excesivo durante más de esto: regreso
+    # Modelo de energía del X500 V2. ESTIMADO (DOC-08 §4): recalibrar en banco y en vuelo antes de fiarse de él
+    energy.empty_mass_kg: 2.0
+    energy.disk_area_m2: 0.2027  # 4 hélices de 10 pulgadas
+    energy.efficiency: 0.45      # da los 18 min de Holybro gastando unos 61 Wh de 74
+    energy.drag_linear: 0.3      # supuesto
+    energy.drag_cda_m2: 0.03     # supuesto
+    energy.aux_w: 15.0           # supuesto: aviónica, companion y radio
+    energy.battery_wh: 74.0      # 4S 5000 mAh
+    energy.reserve: 0.2          # AR-003
+    energy.climb_mps: 1.9        # medias medidas en SITL, con arranque y toma incluidos
+    energy.descend_mps: 1.2
+    energy.rtl_alt_m: 30.0       # RTL_RETURN_ALT de PX4 (valor de serie en multirrotores)
+    energy.drop_hold_s: 30.0
+    wind.margin_mps: 1.0         # error admitido en el viento que estima PX4, sobre los límites de AR-004 (8 y 11 m/s)
+    wind.forecast_mps: -1.0      # previsión del operador; negativa = sin previsión: se supone el máximo de AR-004.
+                                 # Se puede cambiar antes de iniciar con ros2 param set
+    wind.forecast_gust_mps: -1.0
+    wind.forecast_from_deg: -1.0 # rumbo desde el que sopla; negativo = la peor dirección
     drop_wait_s: 5.0             # solo con simulated_drop
     drop_timeout_s: 180.0        # espera máxima del resultado de la suelta (> confirm_timeout_s de payload_manager)
     command_resend_s: 5.0        # ARM, TAKEOFF y RTL

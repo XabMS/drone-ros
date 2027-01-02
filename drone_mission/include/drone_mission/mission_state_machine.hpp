@@ -75,6 +75,8 @@ struct Params {
   bool require_fcu_load{true};       ///< Exige geovalla, misión y parámetros verificados en PX4 (SR-MSN-003)
   bool require_fts{true};            ///< Exige el FTS armado y sano, y regresa si falla en vuelo (SR-MSN-010, SR-MSN-015-D)
   double fts_fail_s{1.0};            ///< FTS no sano durante más de esto en vuelo: regreso
+  bool require_energy{true};         ///< Exige energía y viento dentro de límites, y regresa si dejan de estarlo (SR-MSN-004, 005 y 007)
+  double energy_fail_s{3.0};         ///< Energía justa para volver o viento excesivo durante más de esto en vuelo: regreso
   double drop_wait_s{5.0};           ///< Solo con simulated_drop
   double drop_timeout_s{180.0};      ///< Espera máxima del resultado de la suelta (mayor que confirm_timeout_s de payload_manager)
   double command_resend_s{5.0};      ///< Reenvío de ARM, TAKEOFF y RTL si PX4 no cambia de modo
@@ -118,6 +120,9 @@ struct Inputs {
   bool fts_healthy{false};           ///< FTS armado, sano y con el volumen de contingencia de esta operación
   bool fts_link_ok{false};           ///< Enlace propio del FTS con tierra: solo se exige en prevuelo
   bool fts_triggered{false};         ///< El FTS ha cortado los motores
+  bool energy_ok{false};             ///< Prevuelo: la batería cubre la misión más la reserva
+  bool energy_return{false};         ///< En vuelo: queda lo justo para volver con la reserva
+  bool wind_exceeded{false};         ///< Viento previsto (en tierra) o estimado (en vuelo) por encima de AR-004
   DropResult drop_result{DropResult::NONE};  ///< Resultado de la suelta pedida (la limpia el nodo al pedirla)
 };
 
@@ -209,6 +214,8 @@ private:
   double last_command_s_{-1e9};
   double mode_bad_since_s_{-1.0};
   double fts_bad_since_s_{-1.0};
+  double energy_bad_since_s_{-1.0};
+  double wind_bad_since_s_{-1.0};
 
   // Confirmación de la orden GOTO mediante la consigna de PX4
   bool need_goto_{false};

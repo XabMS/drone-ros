@@ -7,6 +7,9 @@
 // Prevuelo:  no deja iniciar hasta que fcu_loader verifica ese plan en PX4 (SR-MSN-003; require_fcu_load).
 // FTS:       no deja iniciar sin el FTS armado, sano y con el mismo volumen de contingencia, y regresa si falla en
 //            vuelo (SR-MSN-010, SR-MSN-015-D; require_fts).
+// Energía:   no deja iniciar si la batería no cubre la misión más la reserva o el viento previsto pasa del límite; en vuelo
+//            regresa si queda lo justo para volver o el viento estimado pasa del límite (SR-MSN-004, 005 y 007;
+//            require_energy). Publica /drone/energy/estimate (R-06) a 1 Hz.
 // Servicio:  ~/command (drone_interfaces/MissionCommand: START, ABORT).
 // Suelta:    en DROP pide la suelta a payload_manager con la acción /drone/payload/drop (R-02). Con
 //            simulated_drop:=true no la usa y espera drop_wait_s (comportamiento de S2).
@@ -16,12 +19,16 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "drone_core/energy.hpp"
 #include "drone_core/fcu_plan.hpp"
 #include "drone_core/mission.hpp"
 #include "drone_core/ops_config.hpp"
 #include "drone_interfaces/action/drop_payload.hpp"
 #include "drone_interfaces/msg/active_config.hpp"
+#include "drone_interfaces/msg/energy_estimate.hpp"
 #include "drone_interfaces/msg/fcu_load_status.hpp"
 #include "drone_interfaces/msg/fcu_plan.hpp"
 #include "drone_interfaces/msg/fts_status.hpp"
@@ -29,6 +36,7 @@
 #include "drone_interfaces/msg/payload_state.hpp"
 #include "drone_interfaces/srv/mission_command.hpp"
 #include "drone_mission/mission_state_machine.hpp"
+#include "px4_msgs/msg/battery_status.hpp"
 #include "px4_msgs/msg/drop_guard_status.hpp"
 #include "px4_msgs/msg/home_position.hpp"
 #include "px4_msgs/msg/position_setpoint_triplet.hpp"
@@ -36,6 +44,7 @@
 #include "px4_msgs/msg/vehicle_global_position.hpp"
 #include "px4_msgs/msg/vehicle_land_detected.hpp"
 #include "px4_msgs/msg/vehicle_status.hpp"
+#include "px4_msgs/msg/wind.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 
@@ -49,6 +58,8 @@ using DropGoalHandle = rclcpp_action::ClientGoalHandle<DropPayload>;
 
 /** Valores de drop_guard::Reason y del estado del módulo que interesan al prevuelo (DropGuardStatus.msg). */
 constexpr uint8_t kDropGuardReasonDisabled = 1;
+constexpr double kBatteryTimeoutS = 2.0;   // PX4 la publica a más de 1 Hz
+constexpr double kWindTimeoutS = 3.0;      // PX4 lo publica a 1 Hz
 
 class MissionManager : public rclcpp::Node
 {
@@ -80,6 +91,10 @@ public:
       "/drone/fts/status", rclcpp::QoS(1).reliable(),
       [this](const drone_interfaces::msg::FtsStatus & m) {fts_ = m; fts_rx_s_ = now_s();});
 
+    declare_energy_params();
+    energy_pub_ = create_publisher<drone_interfaces::msg::EnergyEstimate>(
+      "/drone/energy/estimate", rclcpp::QoS(1).best_effort());
+
     load_mission(ops_dir, missions_dir, mission_id);
 
     const auto px4_qos = rclcpp::QoS(1).best_effort().transient_local();
@@ -98,6 +113,26 @@ public:
       t_sp, px4_qos, [this](const px4_msgs::msg::PositionSetpointTriplet & m) {sp_ = m; have_sp_ = true;});
     dg_sub_ = create_subscription<px4_msgs::msg::DropGuardStatus>(
       t_dg, px4_qos, [this](const px4_msgs::msg::DropGuardStatus & m) {dg_ = m; dg_rx_s_ = now_s();});
+    const auto t_batt = declare_parameter<std::string>("topic_battery", "/fmu/out/battery_status_v1");
+    const auto t_wind = declare_parameter<std::string>("topic_wind", "/fmu/out/wind");
+    batt_sub_ = create_subscription<px4_msgs::msg::BatteryStatus>(
+      t_batt, px4_qos, [this](const px4_msgs::msg::BatteryStatus & m) {
+        if (m.connected && std::isfinite(m.remaining) && m.remaining >= 0.0f) {
+          remaining_ = m.remaining;
+          batt_rx_s_ = now_s();
+        }
+      });
+    wind_sub_ = create_subscription<px4_msgs::msg::Wind>(
+      t_wind, px4_qos, [this](const px4_msgs::msg::Wind & m) {
+        // En tierra no hay arrastre que medir: la estimación solo vale en vuelo
+        if (!landed_) {
+          if (now_s() - wind_rx_s_ > kWindTimeoutS) {
+            wind_.reset();
+          }
+          wind_.update(m.windspeed_north, m.windspeed_east, now_s());
+          wind_rx_s_ = now_s();
+        }
+      });
     payload_state_sub_ = create_subscription<drone_interfaces::msg::PayloadState>(
       "/drone/payload/state", rclcpp::QoS(1).reliable().transient_local(),
       [this](const drone_interfaces::msg::PayloadState &) {payload_rx_s_ = now_s();});
@@ -147,6 +182,8 @@ private:
     p.require_fcu_load = declare_parameter<bool>("require_fcu_load", p.require_fcu_load);
     p.require_fts = declare_parameter<bool>("require_fts", p.require_fts);
     p.fts_fail_s = declare_parameter<double>("fts_fail_s", p.fts_fail_s);
+    p.require_energy = declare_parameter<bool>("require_energy", p.require_energy);
+    p.energy_fail_s = declare_parameter<double>("energy_fail_s", p.energy_fail_s);
     p.drop_wait_s = declare_parameter<double>("drop_wait_s", p.drop_wait_s);
     p.drop_timeout_s = declare_parameter<double>("drop_timeout_s", p.drop_timeout_s);
     p.command_resend_s = declare_parameter<double>("command_resend_s", p.command_resend_s);
@@ -156,6 +193,107 @@ private:
     p.setpoint_mismatch_s = declare_parameter<double>("setpoint_mismatch_s", p.setpoint_mismatch_s);
     p.goto_attempts = static_cast<int>(declare_parameter<int64_t>("goto_attempts", p.goto_attempts));
     return p;
+  }
+
+  /** Declara los parámetros de energía y viento. El operador puede cambiarlos en tierra (batería montada, previsión). */
+  void declare_energy_params()
+  {
+    for (const auto & [name, field] : energy_fields_) {
+      declare_parameter<double>(name, *field);
+    }
+    wind_ = drone_core::WindMonitor(declare_parameter<double>("wind.margin_mps", 1.0));
+    // Previsión que introduce el operador. Negativa: sin previsión, y la energía se calcula con el viento máximo de AR-004
+    declare_parameter<double>("wind.forecast_mps", -1.0);
+    declare_parameter<double>("wind.forecast_gust_mps", -1.0);
+    declare_parameter<double>("wind.forecast_from_deg", -1.0);
+    read_energy_params();
+    energy_check_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter> & params) {
+          rcl_interfaces::msg::SetParametersResult r;
+          r.successful = true;
+          for (const auto & p : params) {
+            const bool ours = p.get_name().rfind("energy.", 0) == 0 || p.get_name().rfind("wind.", 0) == 0;
+            if (ours && !landed_) {
+              r.successful = false;
+              r.reason = "energía y viento solo se cambian en tierra";
+            }
+          }
+          return r;
+        });
+    energy_set_cb_ = add_post_set_parameters_callback([this](const std::vector<rclcpp::Parameter> &) {
+          read_energy_params();
+          plan_energy();
+        });
+  }
+
+  void read_energy_params()
+  {
+    for (const auto & [name, field] : energy_fields_) {
+      *field = get_parameter(name).as_double();
+    }
+    forecast_mps_ = get_parameter("wind.forecast_mps").as_double();
+    forecast_gust_mps_ = get_parameter("wind.forecast_gust_mps").as_double();
+    forecast_from_deg_ = get_parameter("wind.forecast_from_deg").as_double();
+    const auto errors = drone_core::validate_energy_model(energy_);
+    for (const auto & error : errors) {
+      RCLCPP_ERROR(get_logger(), "Modelo de energía no válido: %s", error.c_str());
+    }
+    energy_model_ok_ = errors.empty();
+  }
+
+  /** Energía de la misión cargada con la previsión de viento actual. Se repite si el operador cambia la previsión. */
+  void plan_energy()
+  {
+    if (!energy_model_ok_ || energy_plan_.legs.empty()) {
+      return;
+    }
+    const double speed = forecast_mps_ >= 0.0 ? forecast_mps_ : drone_core::kMaxWindMps;
+    const drone_core::Wind wind = forecast_mps_ >= 0.0 && forecast_from_deg_ >= 0.0 ?
+      drone_core::Wind{speed, forecast_from_deg_} : drone_core::worst_wind_for_mission(energy_, energy_plan_, speed);
+    mission_wh_ = drone_core::mission_energy_wh(energy_, energy_plan_, wind);
+    RCLCPP_INFO(get_logger(), "Energía prevista: %.1f Wh con viento de %.1f m/s desde %.0f grados (%s), más %.1f Wh de reserva.",
+      mission_wh_, wind.speed_mps, wind.from_deg, forecast_mps_ >= 0.0 ? "previsión" : "peor caso de AR-004",
+      energy_.reserve * energy_.battery_wh);
+  }
+
+  /** Energía y viento (SR-MSN-004, 005 y 007). Publica la estimación a 1 Hz. */
+  void update_energy(Inputs & in)
+  {
+    const bool batt_ok = batt_rx_s_ > 0.0 && in.now_s - batt_rx_s_ < kBatteryTimeoutS;
+    const double remaining_wh = remaining_ * energy_.battery_wh;
+    const double reserve_wh = energy_.reserve * energy_.battery_wh;
+    const bool wind_ok = wind_rx_s_ > 0.0 && in.now_s - wind_rx_s_ < kWindTimeoutS && !in.landed;
+    in.energy_ok = energy_model_ok_ && batt_ok && sm_.has_plan() && remaining_wh >= mission_wh_ + reserve_wh;
+    in.wind_exceeded = in.landed ?
+      (forecast_mps_ > drone_core::kMaxWindMps || forecast_gust_mps_ > drone_core::kMaxGustMps) :
+      (wind_ok && wind_.exceeded());
+
+    drone_interfaces::msg::EnergyEstimate m;
+    m.stamp = now();
+    m.remaining_wh = batt_ok ? static_cast<float>(remaining_wh) : std::numeric_limits<float>::quiet_NaN();
+    m.reserve_wh = static_cast<float>(reserve_wh);
+    m.mission_wh = static_cast<float>(mission_wh_);
+    m.wind_valid = wind_ok;
+    const drone_core::Wind est = wind_ok ? wind_.sustained() : drone_core::Wind{};
+    m.wind_mps = static_cast<float>(est.speed_mps);
+    m.wind_from_deg = static_cast<float>(est.from_deg);
+    m.wind_exceeded = in.wind_exceeded;
+    if (in.pos_valid && in.home_valid && sm_.has_plan() && energy_model_ok_) {
+      // Sin estimación de viento se supone el máximo de AR-004 en contra
+      const drone_core::Wind wind = wind_ok ? est :
+        drone_core::worst_wind_for_return(energy_plan_, in.pos, drone_core::kMaxWindMps);
+      const double mass = energy_.empty_mass_kg +
+        (sm_.drop_result() == DropResult::RELEASED ? 0.0 : energy_plan_.payload_kg);
+      const double height = std::fmax(in.alt_amsl_m - in.home_alt_amsl_m, 0.0);
+      const double needed = drone_core::return_energy_wh(energy_, energy_plan_, in.pos, height, mass, wind);
+      m.needed_to_return_wh = static_cast<float>(needed);
+      // Sin dato de batería en vuelo también se regresa
+      in.energy_return = !in.landed && (!batt_ok || remaining_wh <= needed + reserve_wh);
+    }
+    m.return_required = in.energy_return;
+    if (in.now_s - energy_pub_s_ >= 1.0) {
+      energy_pub_s_ = in.now_s;
+      energy_pub_->publish(m);
+    }
   }
 
   void load_mission(const std::string & ops_dir, const std::string & missions_dir, const std::string & id)
@@ -198,6 +336,9 @@ private:
       loaded_contingency_hash_ = c.config.contingency_hash;
       loaded_city_ = c.config.city;
       mission_id_ = plan.mission_id;
+      energy_plan_ = drone_core::EnergyPlan{v.legs, m.plan.cruise_alt_m, plan.drop_alt_m, m.plan.payload_kg,
+        c.config.cruise_speed_mps, true};
+      plan_energy();
       publish_fcu_plan(drone_core::build_fcu_plan(m.plan, v, c.config));
       RCLCPP_INFO(get_logger(), "Misión '%s' válida: %.0f m ida + vuelta, suelta en '%s' a %.1f m, hash de ciudad 0x%08X",
         id.c_str(), v.total_m, v.drop_zone.id.c_str(), plan.drop_alt_m, loaded_ops_hash_);
@@ -275,6 +416,7 @@ private:
     in.fts_link_ok = fts_recent && fts_.link_ok;
     in.fts_triggered = fts_rx_s_ > 0.0 && fts_.state == drone_interfaces::msg::FtsStatus::STATE_TRIGGERED;   // enclavado
     in.drop_result = drop_result_;
+    update_energy(in);
     return in;
   }
 
@@ -410,6 +552,27 @@ private:
   }
 
   MissionStateMachine sm_;
+  drone_core::EnergyModel energy_{};
+  const std::vector<std::pair<std::string, double *>> energy_fields_{
+    {"energy.empty_mass_kg", &energy_.empty_mass_kg}, {"energy.disk_area_m2", &energy_.disk_area_m2},
+    {"energy.efficiency", &energy_.efficiency}, {"energy.drag_linear", &energy_.drag_linear},
+    {"energy.drag_cda_m2", &energy_.drag_cda_m2}, {"energy.aux_w", &energy_.aux_w},
+    {"energy.battery_wh", &energy_.battery_wh}, {"energy.reserve", &energy_.reserve},
+    {"energy.climb_mps", &energy_.climb_mps}, {"energy.descend_mps", &energy_.descend_mps},
+    {"energy.rtl_alt_m", &energy_.rtl_alt_m}, {"energy.drop_hold_s", &energy_.drop_hold_s}};
+  drone_core::EnergyPlan energy_plan_{};
+  drone_core::WindMonitor wind_{0.0};
+  bool energy_model_ok_{true};
+  double mission_wh_{0.0};
+  double forecast_mps_{-1.0};
+  double forecast_gust_mps_{-1.0};
+  double forecast_from_deg_{-1.0};
+  double remaining_{0.0};
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr energy_check_cb_;
+  rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr energy_set_cb_;
+  double batt_rx_s_{0.0};
+  double wind_rx_s_{0.0};
+  double energy_pub_s_{0.0};
   std::string mission_id_;
   std::string loaded_city_;
   uint32_t loaded_ops_hash_{0};
@@ -460,6 +623,9 @@ private:
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr cmd_pub_;
   rclcpp::Publisher<drone_interfaces::msg::MissionState>::SharedPtr state_pub_;
   rclcpp::Service<drone_interfaces::srv::MissionCommand>::SharedPtr cmd_srv_;
+  rclcpp::Subscription<px4_msgs::msg::BatteryStatus>::SharedPtr batt_sub_;
+  rclcpp::Subscription<px4_msgs::msg::Wind>::SharedPtr wind_sub_;
+  rclcpp::Publisher<drone_interfaces::msg::EnergyEstimate>::SharedPtr energy_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

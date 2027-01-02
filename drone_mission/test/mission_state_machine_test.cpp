@@ -43,6 +43,9 @@ public:
   bool fts_healthy{true};
   bool fts_link_ok{true};
   bool fts_triggered{false};
+  bool energy_ok{true};
+  bool energy_return{false};
+  bool wind_exceeded{false};
   DropResult drop_result{DropResult::NONE};   ///< Lo fija el test para simular la respuesta de payload_manager
   double speed_mps{8.0};
   double e{0.0}, n{0.0}, h{0.0};  // posición local y altura relativa
@@ -150,6 +153,9 @@ public:
     in.fts_healthy = fts_healthy;
     in.fts_link_ok = fts_link_ok;
     in.fts_triggered = fts_triggered;
+    in.energy_ok = energy_ok;
+    in.energy_return = energy_return;
+    in.wind_exceeded = wind_exceeded;
     in.drop_result = drop_result;
     return in;
   }
@@ -873,4 +879,79 @@ TEST(MissionStateMachineFts, TriggerStopsSendingOrders)
   for (int i = 0; i < 50; ++i) {
     EXPECT_EQ(hx.sm.step(hx.v.inputs(hx.t += 0.1)).type, CommandType::NONE);
   }
+}
+
+TEST(MissionStateMachineEnergy, StartBlockedWithoutEnergyOrWithTooMuchWind)
+{
+  Harness hx;
+  std::string msg;
+  hx.v.energy_ok = false;
+  hx.tick();
+  EXPECT_FALSE(hx.sm.request_start(msg));
+  EXPECT_NE(msg.find("batería insuficiente"), std::string::npos);
+  hx.v.energy_ok = true;
+  hx.v.wind_exceeded = true;
+  hx.tick();
+  EXPECT_FALSE(hx.sm.request_start(msg));
+  EXPECT_NE(msg.find("viento"), std::string::npos);
+  hx.v.wind_exceeded = false;
+  hx.tick();
+  EXPECT_TRUE(hx.sm.request_start(msg)) << msg;
+}
+
+TEST(MissionStateMachineEnergy, NotRequiredWhenDisabled)
+{
+  Params p = sim_params();
+  p.require_energy = false;
+  Harness hx(p);
+  hx.v.energy_ok = false;
+  hx.v.energy_return = true;
+  hx.v.wind_exceeded = true;
+  hx.tick();
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::COMPLETED, 400.0));
+  EXPECT_EQ(hx.sm.result(), Result::COMPLETED);
+}
+
+TEST(MissionStateMachineEnergy, LowEnergyOrWindInAnyFlightPhaseReturnsToTheHub)
+{
+  for (const bool wind : {false, true}) {
+    for (const State s : {State::TAKEOFF, State::CRUISE, State::APPROACH, State::DROP}) {
+      Harness hx;
+      hx.start();
+      ASSERT_TRUE(hx.run_until_state(s, 300.0));
+      (wind ? hx.v.wind_exceeded : hx.v.energy_return) = true;
+      EXPECT_TRUE(hx.run_until_state(State::RETURN, 4.0)) << to_string(s);
+      EXPECT_NE(hx.sm.cause().find(wind ? "viento" : "batería justa"), std::string::npos) << hx.sm.cause();
+      EXPECT_TRUE(hx.run_until_state(State::COMPLETED, 300.0));
+      EXPECT_EQ(hx.sm.result(), Result::ABORTED);
+    }
+  }
+}
+
+TEST(MissionStateMachineEnergy, ShortGustDoesNotInterruptTheMission)
+{
+  Harness hx;
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::CRUISE, 100.0));
+  for (int i = 0; i < 3; ++i) {
+    hx.v.wind_exceeded = true;
+    hx.run_until([] {return false;}, 2.5);
+    hx.v.wind_exceeded = false;
+    hx.run_until([] {return false;}, 0.3);
+  }
+  EXPECT_EQ(hx.sm.state(), State::CRUISE);
+}
+
+TEST(MissionStateMachineEnergy, LowEnergyWhileReturningKeepsReturning)
+{
+  Harness hx;
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::RETURN, 300.0));
+  const std::string cause = hx.sm.cause();
+  hx.v.energy_return = true;
+  ASSERT_TRUE(hx.run_until_state(State::COMPLETED, 300.0));
+  EXPECT_EQ(hx.sm.previous_state(), State::RETURN);
+  EXPECT_EQ(hx.sm.result(), Result::COMPLETED);
+  EXPECT_FALSE(cause.empty());
 }

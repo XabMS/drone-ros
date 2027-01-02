@@ -11,7 +11,7 @@ Software de a bordo y de misión del dron de reparto urbano de última milla, so
 
 | Ruta | Qué es |
 | --- | --- |
-| `drone_core/` | Librería C++ sin ROS: geodesia, geometría, configuración por ciudad, validación de misiones. Incluye `drone_validate` y `drone_fcu_plan`, que imprime lo que se cargaría en PX4 |
+| `drone_core/` | Librería C++ sin ROS: geodesia, geometría, configuración por ciudad, validación de misiones, energía y viento. Incluye `drone_validate`, `drone_energy` (radio y energía de una misión) y `drone_fcu_plan`, que imprime lo que se cargaría en PX4 |
 | `drone_interfaces/` | Mensajes, servicios y acción del ICD |
 | `drone_mission/` | `MissionStateMachine` y los nodos `config_manager`, `mission_manager` y `health_monitor` (vigila los nodos y ordena el regreso si `mission_manager` cae en vuelo). En DROP pide la suelta a `payload_manager`; con `simulated_drop:=true` la simula (S2) |
 | `drone_payload/` | Suelta de carga: `PayloadStateMachine` (C++ puro) y el nodo `payload_manager` (acción `DropPayload`, confirmación del piloto, sensor de carga) |
@@ -43,13 +43,20 @@ Para compilar por libre, hace falta ROS 2 Jazzy, `px4_msgs` en el workspace, `li
 
 ```bash
 colcon build --symlink-install
-colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader drone_fts && colcon test-result --verbose   # 266 tests: 102 de drone_core y drone_mission + 37 de drone_payload + 52 de drone_gcs_bridge + 31 de drone_fcu_loader + 44 de drone_fts
+colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader drone_fts && colcon test-result --verbose   # 278 tests: 114 de drone_core y drone_mission + 37 de drone_payload + 52 de drone_gcs_bridge + 31 de drone_fcu_loader + 44 de drone_fts
 ```
 
 Validar una ciudad y una misión sin arrancar nada:
 
 ```bash
 ros2 run drone_core drone_validate ops toulouse missions tls_demo_01
+```
+
+Calcular el radio que permite una batería, con el modelo de energía (estimado, sin calibrar con el dron):
+
+```bash
+ros2 run drone_core drone_energy                                   # X500 V2 con 4S 5000 mAh y 1 kg
+ros2 run drone_core drone_energy battery=118.4 empty_mass=2.23     # con 4S 8000 mAh
 ```
 
 `drone_s1_demo` no tiene tests, por eso se excluye de `colcon test`.

@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 
+#include "drone_core/energy.hpp"
 #include "drone_core/fcu_plan.hpp"
 #include "drone_core/geo.hpp"
 #include "drone_core/geometry.hpp"
@@ -590,4 +591,107 @@ TEST(FcuPlan, HashIsStableAndChangesWithFenceRouteAndParameters)
   MissionPlan m = load_plan("good");
   m.route[0].lon_deg += 1e-6;
   EXPECT_NE(build_fcu_plan(m, validate_mission(m, cfg), cfg).hash, h);
+}
+
+// --- energía y viento ------------------------------------------------------
+
+namespace
+{
+
+EnergyPlan straight_plan(double radius_m)
+{
+  const LatLon hub{43.6, 1.44};
+  return EnergyPlan{{hub, LocalProjection(hub).to_global(0.0, radius_m)}, 60.0, 22.5, 1.0, 12.0, true};
+}
+
+}  // namespace
+
+// Contraste con datos ajenos al modelo: 18 min de Holybro (DOC-08) y banco del SunnySky X2216 KV950 con APC 10x4.7 a 14,8 V
+TEST(Energy, HoverPowerAgreesWithPublishedData)
+{
+  const EnergyModel m;
+  EXPECT_NEAR(power_w(m, 1.55, 0.0) * 18.0 / 60.0, 61.0, 2.0);           // Wh: menos que los 74 de la batería
+  EXPECT_NEAR(power_w(m, 2.0, 0.0) - m.aux_w, 4.0 * 68.1, 0.05 * 272.0);   // 500 g por motor
+  EXPECT_NEAR(power_w(m, 3.0, 0.0) - m.aux_w, 4.0 * 125.0, 0.05 * 500.0);  // 750 g por motor, interpolado
+}
+
+TEST(Energy, PowerDependsOnMassAndAirspeed)
+{
+  const EnergyModel m;
+  EXPECT_GT(power_w(m, 3.0, 0.0), power_w(m, 2.0, 0.0));
+  EXPECT_LT(power_w(m, 3.0, 8.0), power_w(m, 3.0, 0.0));    // menos potencia inducida al avanzar
+  EXPECT_GT(power_w(m, 3.0, 20.0), 1.5 * power_w(m, 3.0, 12.0));
+}
+
+TEST(Energy, HeadwindCostsMoreThanTailwind)
+{
+  const EnergyModel m;
+  const LatLon a{43.6, 1.44};
+  const LatLon north = LocalProjection(a).to_global(0.0, 1000.0);
+  const double calm = leg_energy_wh(m, a, north, 12.0, 3.0, Wind{});
+  EXPECT_GT(leg_energy_wh(m, a, north, 12.0, 3.0, Wind{8.0, 0.0}), 1.5 * calm);    // del norte: en contra
+  EXPECT_LT(leg_energy_wh(m, a, north, 12.0, 3.0, Wind{8.0, 180.0}), 1.1 * calm);  // del sur: a favor
+  EXPECT_NEAR(leg_energy_wh(m, a, north, 12.0, 3.0, Wind{8.0, 90.0}), leg_energy_wh(m, a, north, 12.0, 3.0, Wind{8.0, 270.0}), 1e-6);
+  EXPECT_DOUBLE_EQ(leg_energy_wh(m, a, a, 12.0, 3.0, Wind{8.0, 0.0}), 0.0);
+}
+
+TEST(Energy, WorstWindIsAtLeastAsBadAsAnyOther)
+{
+  const EnergyModel m;
+  const EnergyPlan p = straight_plan(1500.0);
+  const double worst = mission_energy_wh(m, p, worst_wind_for_mission(m, p, 8.0));
+  for (int deg = 0; deg < 360; deg += 30) {
+    EXPECT_GE(worst + 1e-9, mission_energy_wh(m, p, Wind{8.0, static_cast<double>(deg)}));
+  }
+  EXPECT_GT(worst, mission_energy_wh(m, p, Wind{}));
+  // Para volver, el peor viento es de cara: viene del sur si el hub está al sur
+  EXPECT_NEAR(worst_wind_for_return(p, p.legs.back(), 8.0).from_deg, 180.0, 0.1);
+}
+
+TEST(Energy, ReturnFromTheZoneIsPartOfTheMission)
+{
+  const EnergyModel m;
+  const EnergyPlan p = straight_plan(1500.0);
+  const double back = return_energy_wh(m, p, p.legs.back(), p.drop_alt_m, 3.0, Wind{});
+  EXPECT_GT(mission_energy_wh(m, p, Wind{}), 2.0 * leg_energy_wh(m, p.legs[0], p.legs[1], 12.0, 3.0, Wind{}));
+  EXPECT_LT(back, mission_energy_wh(m, p, Wind{}));
+  EnergyPlan dropped = p;
+  dropped.return_with_payload = false;
+  EXPECT_LT(mission_energy_wh(m, dropped, Wind{}), mission_energy_wh(m, p, Wind{}));
+  EXPECT_LT(return_energy_wh(m, p, p.legs.back(), p.drop_alt_m, 2.0, Wind{}), back);   // sin carga gasta menos
+  // Por encima de la altura de regreso no hay que subir
+  EXPECT_NEAR(return_energy_wh(m, p, p.legs.front(), 80.0, 2.0, Wind{}), vertical_energy_wh(m, -80.0, 2.0, 0.0), 1e-9);
+}
+
+TEST(Energy, InvalidModelIsReported)
+{
+  EXPECT_TRUE(validate_energy_model(EnergyModel{}).empty());
+  EnergyModel m;
+  m.efficiency = 0.0;
+  m.battery_wh = -1.0;
+  m.reserve = 0.1;
+  m.aux_w = -1.0;
+  EXPECT_EQ(validate_energy_model(m).size(), 4U);
+}
+
+TEST(WindMonitor, LimitsOfAr004WithMargin)
+{
+  WindMonitor w(1.0);
+  EXPECT_FALSE(w.exceeded());                 // sin datos no hay viento excesivo
+  EXPECT_DOUBLE_EQ(w.sustained().speed_mps, 0.0);
+  w.update(-8.0, 0.0, 0.0);                   // el aire va hacia el sur: viene del norte
+  EXPECT_NEAR(w.sustained().from_deg, 0.0, 1e-9);
+  EXPECT_FALSE(w.exceeded());
+  w.update(-11.5, 0.0, 1.0);                  // ráfaga dentro del margen
+  EXPECT_FALSE(w.exceeded());
+  w.update(-12.5, 0.0, 2.0);
+  EXPECT_TRUE(w.exceeded());
+  w.update(std::nan(""), 0.0, 3.0);           // dato no válido: se ignora
+  EXPECT_NEAR(w.instant_mps(), 12.5, 1e-9);
+  w.reset();
+  for (int t = 0; t < 60; ++t) {
+    w.update(0.0, -9.5, t);                   // sostenido por encima de 8 + 1, sin llegar a ráfaga
+  }
+  EXPECT_NEAR(w.sustained().from_deg, 90.0, 1e-6);
+  EXPECT_TRUE(w.exceeded());
 }
