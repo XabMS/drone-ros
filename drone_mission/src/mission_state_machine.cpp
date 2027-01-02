@@ -98,6 +98,12 @@ std::vector<std::string> MissionStateMachine::preflight_blockers(const Inputs & 
   if (p_.require_fts && !in.fts_link_ok) {
     b.emplace_back("el FTS no recibe a su emisor de tierra");
   }
+  if (p_.require_energy && !in.energy_ok) {
+    b.emplace_back("batería insuficiente para la misión más la reserva, o sin dato de batería");
+  }
+  if (p_.require_energy && in.wind_exceeded) {
+    b.emplace_back("viento previsto por encima del límite de operación");
+  }
   if (!p_.simulated_drop) {
     if (!in.payload_ready) {
       b.emplace_back("payload_manager no disponible");
@@ -309,6 +315,23 @@ Command MissionStateMachine::step(const Inputs & in)
       aborted_ = true;
       transition(State::RETURN, "FTS no sano en vuelo: regreso", now);
     }
+    if (p_.require_energy && state_ != State::RETURN) {
+      const auto persists = [&](bool bad, double & since) {
+          if (!bad) {
+            since = -1.0;
+          } else if (since < 0.0) {
+            since = now;
+          }
+          return bad && now - since > p_.energy_fail_s;
+        };
+      const bool energy = persists(in.energy_return, energy_bad_since_s_);
+      const bool wind = persists(in.wind_exceeded, wind_bad_since_s_);
+      if (energy || wind) {
+        aborted_ = true;
+        transition(State::RETURN, energy ? "batería justa para volver con la reserva: regreso" :
+          "viento por encima del límite de operación: regreso", now);
+      }
+    }
     if (!mode_is_expected(in.nav_state)) {
       if (mode_bad_since_s_ < 0.0) {
         mode_bad_since_s_ = now;
@@ -381,6 +404,8 @@ Command MissionStateMachine::step(const Inputs & in)
       } else if (in.armed && in.home_valid) {
         transition(State::TAKEOFF, "armado y con home", now);
         fts_bad_since_s_ = -1.0;
+        energy_bad_since_s_ = -1.0;
+        wind_bad_since_s_ = -1.0;
         leg_timeout_ = p_.takeoff_timeout_s;
       } else if (now - state_entry_s_ > p_.arming_timeout_s) {
         // Si armó pero no llegó el home, PX4 desarma solo al no despegar (COM_DISARM_PRFLT).

@@ -86,6 +86,6 @@ jobs:
           colcon test-result --verbose | tee test_result.txt
         shell: bash
 
-      - name: Comprobar 266 tests correctos
+      - name: Comprobar 279 tests correctos
         run: |
-          grep -E "^Summary: 266 tests, 0 errors, 0 failures, 0 skipped$" ws/test_result.txt
+          grep -E "^Summary: 279 tests, 0 errors, 0 failures, 0 skipped$" ws/test_result.txt
