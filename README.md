@@ -17,6 +17,7 @@ Software de a bordo y de misión del dron de reparto urbano de última milla, so
 | `drone_payload/` | Suelta de carga: `PayloadStateMachine` (C++ puro) y el nodo `payload_manager` (acción `DropPayload`, confirmación del piloto, sensor de carga) |
 | `drone_gcs_bridge/` | Puente con tierra: la confirmación de suelta del piloto llega por MAVLink (`MAV_CMD_USER_1` al componente 191, con el hash de la zona) y se reenvía a `payload_manager`; avisa al piloto por STATUSTEXT |
 | `drone_fcu_loader/` | Carga en PX4 por MAVLink la geovalla, la misión y los parámetros de contención, y verifica su relectura antes de armar (SR-MSN-003). Incluye `s4.launch.py`, que arranca todos los nodos |
+| `drone_fts/` | Sistema de terminación de vuelo (hito S5). `fts_core` es el código del microcontrolador: C++ sin dependencias, sin coma flotante ni memoria dinámica. `fts_sim` lo ejecuta en un proceso aparte, `drone_fts_config` genera el volumen de contingencia que se graba en él y `fts_monitor` lee su estado en el companion (solo lectura). Incluye `s5.launch.py` |
 | `drone_s1_demo/` | Demostración del hito S1: despegue, estacionario y aterrizaje |
 | `ops/` | Configuración por ciudad (YAML + GeoJSON): toulouse, donostia |
 | `missions/` | Misiones de ejemplo |
@@ -42,7 +43,7 @@ Para compilar por libre, hace falta ROS 2 Jazzy, `px4_msgs` en el workspace, `li
 
 ```bash
 colcon build --symlink-install
-colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader && colcon test-result --verbose   # 209 tests: 93 de drone_core y drone_mission + 37 de drone_payload + 48 de drone_gcs_bridge + 31 de drone_fcu_loader
+colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader drone_fts && colcon test-result --verbose   # 266 tests: 102 de drone_core y drone_mission + 37 de drone_payload + 52 de drone_gcs_bridge + 31 de drone_fcu_loader + 44 de drone_fts
 ```
 
 Validar una ciudad y una misión sin arrancar nada:
@@ -53,7 +54,14 @@ ros2 run drone_core drone_validate ops toulouse missions tls_demo_01
 
 `drone_s1_demo` no tiene tests, por eso se excluye de `colcon test`.
 
-Los paquetes se compilan con `-Werror` (`drone_core`, `drone_mission` y `drone_payload`): no debe haber avisos.
+Los paquetes se compilan con `-Werror` (`drone_core`, `drone_mission`, `drone_payload` y `drone_fts`): no debe haber avisos.
+
+Cobertura del código del FTS, sin ROS (el CI exige el 100 % de las ramas):
+
+```bash
+cmake -S drone_fts -B /tmp/fts -DDRONE_FTS_COVERAGE=ON -DCMAKE_DISABLE_FIND_PACKAGE_ament_cmake=ON
+cmake --build /tmp/fts && /tmp/fts/drone_fts_test && gcovr -r drone_fts --filter 'drone_fts/src/' --exclude-throw-branches --branches /tmp/fts
+```
 
 ## Flujo de cambios
 

@@ -38,7 +38,8 @@
   {
    "type": "Feature",
    "properties": {
-    "role": "contingency_volume"
+    "role": "contingency_volume",
+    "max_alt_m": 150
    },
    "geometry": {
     "type": "Polygon",

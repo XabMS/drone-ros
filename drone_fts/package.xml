@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>drone_fts</name>
+  <version>0.1.0</version>
+  <description>Sistema de terminación de vuelo: lógica del microcontrolador, FTS simulado y lectura de su estado en el companion</description>
+  <maintainer email="64962381+XabMS@users.noreply.github.com">Xabi</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>drone_core</depend>
+  <depend>drone_interfaces</depend>
+  <exec_depend>drone_fcu_loader</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

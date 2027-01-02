@@ -23,11 +23,14 @@ def generate_launch_description() -> LaunchDescription:
     missions_dir = LaunchConfiguration('missions_dir')
     mavlink_url = LaunchConfiguration('mavlink_url')
     require_fcu_load = LaunchConfiguration('require_fcu_load')
+    require_fts = LaunchConfiguration('require_fts')
     return LaunchDescription([
         # Enlace del companion por el que llega la confirmación del piloto (por defecto, el enlace onboard de PX4 SITL)
         DeclareLaunchArgument('mavlink_url', default_value='udpin:0.0.0.0:14540'),
         # false: S3 no arranca fcu_loader y los DG_* se cargan a mano. s4.launch.py lo pone a true
         DeclareLaunchArgument('require_fcu_load', default_value='false'),
+        # false: S3 y S4 no arrancan el FTS. s5.launch.py lo pone a true
+        DeclareLaunchArgument('require_fts', default_value='false'),
         DeclareLaunchArgument('city', default_value='toulouse'),
         DeclareLaunchArgument('mission_id', default_value='tls_demo_01'),
         DeclareLaunchArgument('ops_dir', default_value=os.environ.get('OPS_DIR', '/ops')),
@@ -39,7 +42,8 @@ def generate_launch_description() -> LaunchDescription:
         Node(
             package='drone_mission', executable='mission_manager', name='mission_manager', output='screen',
             parameters=[mission_params, {'ops_dir': ops_dir, 'missions_dir': missions_dir, 'mission_id': mission_id,
-                                         'require_fcu_load': ParameterValue(require_fcu_load, value_type=bool)}],
+                                         'require_fcu_load': ParameterValue(require_fcu_load, value_type=bool),
+                                         'require_fts': ParameterValue(require_fts, value_type=bool)}],
         ),
         Node(
             package='drone_payload', executable='payload_manager', name='payload_manager', output='screen',

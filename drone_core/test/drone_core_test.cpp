@@ -191,6 +191,49 @@ TEST(OpsConfig, HashesAreStable)
   EXPECT_EQ(a.contingency_hash, b.contingency_hash);
 }
 
+TEST(OpsConfig, ContingencyPayloadIsWhatTheFtsStores)
+{
+  OpsConfig c;
+  c.hub_alt_m = 150.0;
+  c.contingency_max_alt_m = 150.0;
+  c.contingency_volume = {{43.6, -1.5}, {43.7, -1.5}, {43.7, 1.4}, {43.6, -1.5}};   // anillo cerrado
+  const std::string p = contingency_payload(c);
+  ASSERT_EQ(p.size(), 2U + 4U + 3U * 8U);
+  EXPECT_EQ(p[0], 1);
+  EXPECT_EQ(p[1], 3);
+  EXPECT_EQ(p.substr(2, 4), std::string("\xE0\x93\x04\x00", 4));       // 300000 mm
+  EXPECT_EQ(p.substr(6, 4), std::string("\x00\xD5\xFC\x19", 4));       // 436000000
+  EXPECT_EQ(p.substr(10, 4), std::string("\x40\x1E\x1B\xFF", 4));      // -15000000
+
+  const uint32_t h = crc32(p);
+  c.contingency_volume.pop_back();                                       // el mismo anillo sin cerrar
+  EXPECT_EQ(crc32(contingency_payload(c)), h);
+  c.contingency_max_alt_m = 151.0;
+  EXPECT_NE(crc32(contingency_payload(c)), h);
+  c.contingency_max_alt_m = std::numeric_limits<double>::quiet_NaN();    // no válido, pero no debe fallar
+  c.contingency_volume.clear();
+  EXPECT_EQ(contingency_payload(c).size(), 6U);
+}
+
+TEST(OpsConfig, ContingencyVolumeLimits)
+{
+  const OpsConfig base = load_testville();
+  EXPECT_EQ(base.contingency_max_alt_m, 150.0);
+  EXPECT_EQ(base.contingency_hash, crc32(contingency_payload(base)));
+
+  OpsConfig c = base;
+  c.contingency_max_alt_m = c.max_height_agl_m;
+  EXPECT_TRUE(contains(validate_ops_config(c), "max_alt_m del volumen de contingencia"));
+  c.contingency_max_alt_m = 501.0;
+  EXPECT_TRUE(contains(validate_ops_config(c), "max_alt_m del volumen de contingencia"));
+
+  c = base;
+  while (c.contingency_volume.size() <= kMaxContingencyVertices) {
+    c.contingency_volume.push_back(c.contingency_volume.back());
+  }
+  EXPECT_TRUE(contains(validate_ops_config(c), "demasiados vértices"));
+}
+
 TEST(OpsConfig, DropZoneHashChangesWithAnyField)
 {
   const OpsConfig c = load_testville();

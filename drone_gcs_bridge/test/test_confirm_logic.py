@@ -127,3 +127,37 @@ def test_health_changes_are_reported_once():
 def test_health_text_fits_the_longest_node_name():
     (text, _), = logic.health_changes({}, {'pilot_confirm_bridge': False})
     assert text.endswith('pilot_confirm_bridge')
+
+
+def fts(state=1, cause=0, healthy=True, reason='', link_ok=True):
+    return logic.FtsView(state, cause, healthy, reason, link_ok)
+
+
+def test_fts_changes_are_reported_once():
+    off = fts(0, healthy=False, reason='sin armar')
+    assert logic.fts_changes(None, off) == [('FTS NO SANO: sin armar', True)]
+    assert logic.fts_changes(off, off) == []
+    assert logic.fts_changes(off, fts()) == [('FTS ARMADO', False)]
+    assert logic.fts_changes(fts(), fts()) == []
+    lost = fts(logic.FTS_UNKNOWN, healthy=False, reason='sin datos', link_ok=False)
+    assert logic.fts_changes(fts(), lost) == [('FTS NO SANO: sin datos', True)]
+
+
+def test_fts_link_loss_is_a_warning_without_being_unhealthy():
+    assert logic.fts_changes(fts(), fts(link_ok=False)) == [('FTS: sin enlace con su emisor', True)]
+    assert logic.fts_changes(fts(link_ok=False), fts()) == [('FTS: enlace recuperado', False)]
+
+
+def test_fts_trigger_names_the_cause():
+    fired = fts(2, 2, healthy=False, reason='disparado')
+    assert logic.fts_changes(fts(), fired) == [('FTS DISPARADO: fuera del volumen', True)]
+    assert logic.fts_changes(fired, fired) == []
+    assert logic.fts_changes(None, fts(2, 1, healthy=False)) == [('FTS DISPARADO: orden del piloto', True)]
+
+
+def test_fts_reasons_fit_in_a_statustext():
+    # Motivos de drone_fts/src/assessment.cpp
+    for reason in ('sin datos', 'volumen de contingencia no válido', 'batería baja',
+                   'sin GNSS', 'sin armar', 'falta la prueba de prevuelo'):
+        (text, _), = logic.fts_changes(None, fts(0, healthy=False, reason=reason))
+        assert text == 'FTS NO SANO: ' + logic.ascii_text(reason, 100), reason

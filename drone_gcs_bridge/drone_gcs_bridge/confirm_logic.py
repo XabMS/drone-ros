@@ -39,6 +39,12 @@ RESULT_NAMES = {
 
 STATUSTEXT_MAX = 50
 
+# FtsStatus.state, y -1 si no llegan datos del FTS
+FTS_UNKNOWN = -1
+FTS_ARMED = 1
+FTS_TRIGGERED = 2
+FTS_CAUSES = {1: 'orden del piloto', 2: 'fuera del volumen'}
+
 
 def hash_to_params(zone_hash: int) -> tuple:
     """Devuelve (param1, param2) de MAV_CMD_USER_1 para un DG_ZONE_HASH (int32 con signo)."""
@@ -118,6 +124,34 @@ def health_changes(previous: Dict[str, bool], current: Dict[str, bool]) -> List[
         if previous.get(name, True) != healthy:
             state = 'RECUPERADO' if healthy else 'INACTIVO'
             texts.append((ascii_text(f'NODO {state}: {name}'), not healthy))
+    return texts
+
+
+@dataclass
+class FtsView:
+    """Lo último que publicó fts_monitor (FtsStatus)."""
+    state: int
+    cause: int
+    healthy: bool
+    reason: str
+    link_ok: bool
+
+
+def fts_changes(previous: Optional[FtsView], current: FtsView) -> List[Tuple[str, bool]]:
+    """STATUSTEXT de los cambios del FTS, como (texto, es_aviso)."""
+    texts = []
+    if current.state == FTS_TRIGGERED:
+        if previous is None or previous.state != FTS_TRIGGERED:
+            texts.append((ascii_text(f'FTS DISPARADO: {FTS_CAUSES.get(current.cause, "?")}'), True))
+        return texts
+    if current.healthy and (previous is None or not previous.healthy):
+        texts.append(('FTS ARMADO', False))
+    elif not current.healthy and (previous is None or previous.healthy or previous.reason != current.reason):
+        texts.append((ascii_text(f'FTS NO SANO: {current.reason}'), True))
+    if previous is not None and previous.link_ok and not current.link_ok and current.state != FTS_UNKNOWN:
+        texts.append(('FTS: sin enlace con su emisor', True))
+    elif previous is not None and not previous.link_ok and current.link_ok:
+        texts.append(('FTS: enlace recuperado', False))
     return texts
 
 

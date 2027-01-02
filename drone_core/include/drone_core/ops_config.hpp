@@ -1,6 +1,7 @@
 // drone_core — configuración de la operación por ciudad (DOC-06 F-01 y F-02, AR-019).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -54,6 +55,7 @@ struct OpsConfig {
   double cruise_speed_mps{0.0};    ///< Velocidad de los tramos y del regreso (ConOps §3)
   std::vector<LatLon> operational_volume;
   std::vector<LatLon> contingency_volume;
+  double contingency_max_alt_m{0.0};  ///< Techo del volumen de contingencia, sobre el hub
   std::vector<Corridor> corridors;
   std::vector<DropZone> drop_zones;
   std::vector<PolygonZone> no_fly;
@@ -61,7 +63,7 @@ struct OpsConfig {
   std::vector<NamedPoint> emergency_landing;
 
   uint32_t ops_hash{0};          ///< CRC32 del YAML + GeoJSON tal como están en disco
-  uint32_t contingency_hash{0};  ///< CRC32 del volumen de contingencia (lo usa también el FTS, SR-FTS-006)
+  uint32_t contingency_hash{0};  ///< CRC32 de contingency_payload(): el mismo que calcula el FTS (SR-FTS-006)
 
   const DropZone * find_drop_zone(const std::string & id) const;
 };
@@ -80,6 +82,16 @@ OpsLoadResult load_ops_config(const std::string & ops_dir, const std::string & c
 
 /** Comprobaciones de coherencia (SR-MSN-002, SR-GND-003). Vacío = válida. */
 std::vector<std::string> validate_ops_config(const OpsConfig & cfg);
+
+/** Máximo de vértices del volumen de contingencia que admite el FTS. */
+constexpr std::size_t kMaxContingencyVertices = 32;
+
+/**
+ * Volumen de contingencia tal como lo guarda el FTS (DOC-06 §6), en little endian: versión (1 byte), número de
+ * vértices (1 byte), techo AMSL en mm (int32) y, por vértice, latitud y longitud en 1e-7 grados (int32). El anillo va
+ * sin repetir el primer vértice.
+ */
+std::string contingency_payload(const OpsConfig & cfg);
 
 /** CRC-32 (IEEE 802.3, el de zip). */
 uint32_t crc32(const std::string & data);

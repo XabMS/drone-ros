@@ -9,6 +9,8 @@ mission_manager:
     leg_timeout_margin_s: 30.0
     simulated_drop: false        # true: suelta simulada de S2 (espera drop_wait_s), sin payload_manager
     require_fcu_load: true       # no inicia sin geovalla, misión y parámetros verificados en PX4 (SR-MSN-003)
+    require_fts: true            # no inicia sin el FTS armado y sano, y regresa si falla en vuelo (SR-MSN-010, 015-D)
+    fts_fail_s: 1.0              # en vuelo, FTS no sano durante más de esto: regreso
     drop_wait_s: 5.0             # solo con simulated_drop
     drop_timeout_s: 180.0        # espera máxima del resultado de la suelta (> confirm_timeout_s de payload_manager)
     command_resend_s: 5.0        # ARM, TAKEOFF y RTL
@@ -18,4 +20,5 @@ mission_manager:
     setpoint_mismatch_s: 1.0     # consigna cambiada más de esto = intervención externa (AR-017)
     goto_attempts: 3
     status_timeout_s: 1.0
+    fts_status_timeout_s: 1.0    # antigüedad máxima del estado de fts_monitor (publica a 5 Hz)
     fcu_status_timeout_s: 3.0    # antigüedad máxima del estado de fcu_loader (publica a 1 Hz)
