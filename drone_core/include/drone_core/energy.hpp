@@ -35,6 +35,7 @@ struct EnergyModel {
   double descend_mps{1.2};
   double rtl_alt_m{30.0};        ///< RTL_RETURN_ALT de PX4: si está más bajo, sube a esta altura para volver
   double drop_hold_s{30.0};      ///< Espera prevista sobre la zona: confirmación del piloto y suelta
+  double return_margin_s{25.0};  ///< Detectar, frenar, dar la vuelta, frenar sobre el hub y desarmar: unos 20 s en SITL
 };
 
 /** Motivo por el que el modelo no es utilizable (vacío = válido). */
@@ -66,6 +67,9 @@ double mission_energy_wh(const EnergyModel & m, const EnergyPlan & plan, const W
 /** Energía (Wh) para volver al hub y aterrizar desde una posición y altura sobre el hub. */
 double return_energy_wh(
   const EnergyModel & m, const EnergyPlan & plan, const LatLon & pos, double height_m, double mass_kg, const Wind & wind);
+
+/** Energía (Wh) que se suma a la de volver para decidir: lo que el vuelo en línea recta no cuenta (return_margin_s). */
+double return_margin_wh(const EnergyModel & m, double mass_kg, double wind_mps);
 
 /** Dirección del viento con la que la misión gasta más, para una velocidad dada. */
 Wind worst_wind_for_mission(const EnergyModel & m, const EnergyPlan & plan, double speed_mps);

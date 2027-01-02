@@ -1,7 +1,7 @@
 // drone_energy — radio máximo y energía de una misión recta con el modelo de energía (AR-003). No usa datos medidos del dron.
 //   drone_energy [clave=valor ...]
 // Claves: radius (m; energía con ese radio), payload, speed, cruise_alt, drop_alt y los campos de EnergyModel:
-// empty_mass, disk_area, efficiency, drag_linear, drag_cda, aux, battery, reserve, climb, descend, hold, rtl_alt.
+// empty_mass, disk_area, efficiency, drag_linear, drag_cda, aux, battery, reserve, climb, descend, hold, rtl_alt, margin.
 // Con wind y from (rumbo desde el que sopla) solo escribe los Wh de esa misión entregando la carga.
 
 #include <cstdio>
@@ -29,7 +29,8 @@ int main(int argc, char ** argv)
     {"cruise_alt", &plan.cruise_alt_m}, {"drop_alt", &plan.drop_alt_m}, {"empty_mass", &m.empty_mass_kg},
     {"disk_area", &m.disk_area_m2}, {"efficiency", &m.efficiency}, {"drag_linear", &m.drag_linear},
     {"drag_cda", &m.drag_cda_m2}, {"aux", &m.aux_w}, {"battery", &m.battery_wh}, {"reserve", &m.reserve},
-    {"climb", &m.climb_mps}, {"descend", &m.descend_mps}, {"hold", &m.drop_hold_s}, {"rtl_alt", &m.rtl_alt_m}};
+    {"climb", &m.climb_mps}, {"descend", &m.descend_mps}, {"hold", &m.drop_hold_s}, {"rtl_alt", &m.rtl_alt_m},
+    {"margin", &m.return_margin_s}};
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto eq = arg.find('=');
@@ -56,7 +57,9 @@ int main(int argc, char ** argv)
   const drone_core::LocalProjection proj(hub);
   const auto energy = [&](double r, double wind) {
       plan.legs = {hub, proj.to_global(0.0, r)};
-      return drone_core::mission_energy_wh(m, plan, drone_core::worst_wind_for_mission(m, plan, wind));
+      const double e = drone_core::mission_energy_wh(m, plan, drone_core::worst_wind_for_mission(m, plan, wind));
+      // Volviendo con la carga es lo que exige mission_manager antes de salir: incluye su margen
+      return plan.return_with_payload ? e + drone_core::return_margin_wh(m, m.empty_mass_kg + plan.payload_kg, wind) : e;
     };
   if (asked.speed_mps >= 0.0) {
     plan.legs = {hub, proj.to_global(0.0, radius)};
@@ -78,7 +81,7 @@ int main(int argc, char ** argv)
       }
       const double e = energy(radius, wind);
       std::printf("%s, viento de %.0f m/s (peor dirección): radio máximo %5.0f m; a %.0f m gasta %5.1f Wh y queda el %3.0f %%\n",
-        loaded ? "vuelta con la carga" : "carga entregada    ", wind, lo, radius, e, 100.0 * (1.0 - e / m.battery_wh));
+        loaded ? "exigido en prevuelo (vuelta con la carga)" : "carga entregada                          ", wind, lo, radius, e, 100.0 * (1.0 - e / m.battery_wh));
     }
   }
   return 0;

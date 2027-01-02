@@ -249,7 +249,8 @@ private:
     const double speed = forecast_mps_ >= 0.0 ? forecast_mps_ : drone_core::kMaxWindMps;
     const drone_core::Wind wind = forecast_mps_ >= 0.0 && forecast_from_deg_ >= 0.0 ?
       drone_core::Wind{speed, forecast_from_deg_} : drone_core::worst_wind_for_mission(energy_, energy_plan_, speed);
-    mission_wh_ = drone_core::mission_energy_wh(energy_, energy_plan_, wind);
+    mission_wh_ = drone_core::mission_energy_wh(energy_, energy_plan_, wind) +
+      drone_core::return_margin_wh(energy_, energy_.empty_mass_kg + energy_plan_.payload_kg, wind.speed_mps);
     RCLCPP_INFO(get_logger(), "Energía prevista: %.1f Wh con viento de %.1f m/s desde %.0f grados (%s), más %.1f Wh de reserva.",
       mission_wh_, wind.speed_mps, wind.from_deg, forecast_mps_ >= 0.0 ? "previsión" : "peor caso de AR-004",
       energy_.reserve * energy_.battery_wh);
@@ -284,7 +285,8 @@ private:
       const double mass = energy_.empty_mass_kg +
         (sm_.drop_result() == DropResult::RELEASED ? 0.0 : energy_plan_.payload_kg);
       const double height = std::fmax(in.alt_amsl_m - in.home_alt_amsl_m, 0.0);
-      const double needed = drone_core::return_energy_wh(energy_, energy_plan_, in.pos, height, mass, wind);
+      const double needed = drone_core::return_energy_wh(energy_, energy_plan_, in.pos, height, mass, wind) +
+        drone_core::return_margin_wh(energy_, mass, wind.speed_mps);
       m.needed_to_return_wh = static_cast<float>(needed);
       // Sin dato de batería en vuelo también se regresa
       in.energy_return = !in.landed && (!batt_ok || remaining_wh <= needed + reserve_wh);
@@ -559,7 +561,8 @@ private:
     {"energy.drag_cda_m2", &energy_.drag_cda_m2}, {"energy.aux_w", &energy_.aux_w},
     {"energy.battery_wh", &energy_.battery_wh}, {"energy.reserve", &energy_.reserve},
     {"energy.climb_mps", &energy_.climb_mps}, {"energy.descend_mps", &energy_.descend_mps},
-    {"energy.rtl_alt_m", &energy_.rtl_alt_m}, {"energy.drop_hold_s", &energy_.drop_hold_s}};
+    {"energy.rtl_alt_m", &energy_.rtl_alt_m}, {"energy.drop_hold_s", &energy_.drop_hold_s},
+    {"energy.return_margin_s", &energy_.return_margin_s}};
   drone_core::EnergyPlan energy_plan_{};
   drone_core::WindMonitor wind_{0.0};
   bool energy_model_ok_{true};

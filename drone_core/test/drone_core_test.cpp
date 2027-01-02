@@ -663,6 +663,15 @@ TEST(Energy, ReturnFromTheZoneIsPartOfTheMission)
   EXPECT_NEAR(return_energy_wh(m, p, p.legs.front(), 80.0, 2.0, Wind{}), vertical_energy_wh(m, -80.0, 2.0, 0.0), 1e-9);
 }
 
+TEST(Energy, ReturnMarginIsHoverTime)
+{
+  EnergyModel m;
+  EXPECT_NEAR(return_margin_wh(m, 3.0, 0.0), power_w(m, 3.0, 0.0) * m.return_margin_s / 3600.0, 1e-9);
+  EXPECT_GT(return_margin_wh(m, 3.0, 0.0), 2.8);   // lo que faltaba en la simulación de batería justa
+  m.return_margin_s = -1.0;
+  EXPECT_EQ(validate_energy_model(m).size(), 1U);
+}
+
 TEST(Energy, InvalidModelIsReported)
 {
   EXPECT_TRUE(validate_energy_model(EnergyModel{}).empty());

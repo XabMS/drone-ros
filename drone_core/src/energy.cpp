@@ -59,8 +59,9 @@ std::vector<std::string> validate_energy_model(const EnergyModel & m)
   if (!(m.reserve >= 0.2 && m.reserve < 1.0)) {
     e.push_back("reserve debe estar en [0.2, 1) (AR-003)");
   }
-  if (!(m.drag_linear >= 0.0 && m.drag_cda_m2 >= 0.0 && m.aux_w >= 0.0 && m.drop_hold_s >= 0.0 && m.rtl_alt_m >= 0.0)) {
-    e.push_back("drag_linear, drag_cda_m2, aux_w, drop_hold_s y rtl_alt_m no pueden ser negativos");
+  if (!(m.drag_linear >= 0.0 && m.drag_cda_m2 >= 0.0 && m.aux_w >= 0.0 && m.drop_hold_s >= 0.0 && m.return_margin_s >= 0.0 &&
+    m.rtl_alt_m >= 0.0)) {
+    e.push_back("drag_linear, drag_cda_m2, aux_w, drop_hold_s, return_margin_s y rtl_alt_m no pueden ser negativos");
   }
   return e;
 }
@@ -100,6 +101,11 @@ double return_energy_wh(
   return vertical_energy_wh(m, top - height_m, mass_kg, wind.speed_mps) +
          leg_energy_wh(m, pos, plan.legs.front(), plan.cruise_speed_mps, mass_kg, wind) +
          vertical_energy_wh(m, -top, mass_kg, wind.speed_mps);
+}
+
+double return_margin_wh(const EnergyModel & m, double mass_kg, double wind_mps)
+{
+  return wh(power_w(m, mass_kg, wind_mps), m.return_margin_s);
 }
 
 double mission_energy_wh(const EnergyModel & m, const EnergyPlan & plan, const Wind & wind)

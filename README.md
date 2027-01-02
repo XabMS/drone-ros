@@ -43,7 +43,7 @@ Para compilar por libre, hace falta ROS 2 Jazzy, `px4_msgs` en el workspace, `li
 
 ```bash
 colcon build --symlink-install
-colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader drone_fts && colcon test-result --verbose   # 278 tests: 114 de drone_core y drone_mission + 37 de drone_payload + 52 de drone_gcs_bridge + 31 de drone_fcu_loader + 44 de drone_fts
+colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader drone_fts && colcon test-result --verbose   # 279 tests: 115 de drone_core y drone_mission + 37 de drone_payload + 52 de drone_gcs_bridge + 31 de drone_fcu_loader + 44 de drone_fts
 ```
 
 Validar una ciudad y una misión sin arrancar nada:
