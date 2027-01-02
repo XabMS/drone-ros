@@ -77,6 +77,9 @@ class ConfirmLink:
     def send_phase(self, phase: int) -> bool:
         return self._send(self.conn.mav.named_value_int_send, 0, b'PLD_PHASE', phase)
 
+    def send_fts_state(self, state: int) -> bool:
+        return self._send(self.conn.mav.named_value_int_send, 0, b'FTS_STATE', state)
+
     def send_statustext(self, text: str, severity: int = SEVERITY_INFO) -> bool:
         return self._send(self.conn.mav.statustext_send, severity, ascii_text(text).encode('ascii'))
 

@@ -5,6 +5,8 @@
 // Parámetros principales: ops_dir, missions_dir, mission_id y los de la máquina de estados.
 // Publica:   /drone/mission/state (R-01), /drone/fcu/plan (R-08) y /fmu/in/vehicle_command.
 // Prevuelo:  no deja iniciar hasta que fcu_loader verifica ese plan en PX4 (SR-MSN-003; require_fcu_load).
+// FTS:       no deja iniciar sin el FTS armado, sano y con el mismo volumen de contingencia, y regresa si falla en
+//            vuelo (SR-MSN-010, SR-MSN-015-D; require_fts).
 // Servicio:  ~/command (drone_interfaces/MissionCommand: START, ABORT).
 // Suelta:    en DROP pide la suelta a payload_manager con la acción /drone/payload/drop (R-02). Con
 //            simulated_drop:=true no la usa y espera drop_wait_s (comportamiento de S2).
@@ -22,6 +24,7 @@
 #include "drone_interfaces/msg/active_config.hpp"
 #include "drone_interfaces/msg/fcu_load_status.hpp"
 #include "drone_interfaces/msg/fcu_plan.hpp"
+#include "drone_interfaces/msg/fts_status.hpp"
 #include "drone_interfaces/msg/mission_state.hpp"
 #include "drone_interfaces/msg/payload_state.hpp"
 #include "drone_interfaces/srv/mission_command.hpp"
@@ -71,6 +74,11 @@ public:
     fcu_status_sub_ = create_subscription<drone_interfaces::msg::FcuLoadStatus>(
       "/drone/fcu/load_status", rclcpp::QoS(1).reliable().transient_local(),
       [this](const drone_interfaces::msg::FcuLoadStatus & m) {fcu_status_ = m; fcu_status_rx_s_ = now_s();});
+
+    fts_status_timeout_s_ = declare_parameter<double>("fts_status_timeout_s", 1.0);
+    fts_sub_ = create_subscription<drone_interfaces::msg::FtsStatus>(
+      "/drone/fts/status", rclcpp::QoS(1).reliable(),
+      [this](const drone_interfaces::msg::FtsStatus & m) {fts_ = m; fts_rx_s_ = now_s();});
 
     load_mission(ops_dir, missions_dir, mission_id);
 
@@ -137,6 +145,8 @@ private:
     p.leg_timeout_margin_s = declare_parameter<double>("leg_timeout_margin_s", p.leg_timeout_margin_s);
     p.simulated_drop = declare_parameter<bool>("simulated_drop", p.simulated_drop);
     p.require_fcu_load = declare_parameter<bool>("require_fcu_load", p.require_fcu_load);
+    p.require_fts = declare_parameter<bool>("require_fts", p.require_fts);
+    p.fts_fail_s = declare_parameter<double>("fts_fail_s", p.fts_fail_s);
     p.drop_wait_s = declare_parameter<double>("drop_wait_s", p.drop_wait_s);
     p.drop_timeout_s = declare_parameter<double>("drop_timeout_s", p.drop_timeout_s);
     p.command_resend_s = declare_parameter<double>("command_resend_s", p.command_resend_s);
@@ -185,6 +195,7 @@ private:
       // DG_ZONE_HASH es un int32 con el CRC32 de la zona (drone_core::drop_zone_hash)
       drop_zone_hash_ = static_cast<int32_t>(drone_core::drop_zone_hash(v.drop_zone));
       loaded_ops_hash_ = c.config.ops_hash;
+      loaded_contingency_hash_ = c.config.contingency_hash;
       loaded_city_ = c.config.city;
       mission_id_ = plan.mission_id;
       publish_fcu_plan(drone_core::build_fcu_plan(m.plan, v, c.config));
@@ -259,6 +270,10 @@ private:
     in.fcu_load_ok = (fcu_status_rx_s_ > 0.0) && (in.now_s - fcu_status_rx_s_ < fcu_status_timeout_s_) &&
       fcu_status_.state == drone_interfaces::msg::FcuLoadStatus::STATE_VERIFIED &&
       fcu_status_.plan_hash == fcu_plan_hash_;
+    const bool fts_recent = fts_rx_s_ > 0.0 && in.now_s - fts_rx_s_ < fts_status_timeout_s_;
+    in.fts_healthy = fts_recent && fts_.healthy && fts_.volume_hash == loaded_contingency_hash_;
+    in.fts_link_ok = fts_recent && fts_.link_ok;
+    in.fts_triggered = fts_rx_s_ > 0.0 && fts_.state == drone_interfaces::msg::FtsStatus::STATE_TRIGGERED;   // enclavado
     in.drop_result = drop_result_;
     return in;
   }
@@ -420,6 +435,10 @@ private:
   double fcu_status_rx_s_{0.0};
   double fcu_status_timeout_s_{3.0};
   uint32_t fcu_plan_hash_{0};
+  drone_interfaces::msg::FtsStatus fts_{};
+  double fts_rx_s_{0.0};
+  double fts_status_timeout_s_{1.0};
+  uint32_t loaded_contingency_hash_{0};
   std::string drop_zone_id_;
   int32_t drop_zone_hash_{0};
   DropResult drop_result_{DropResult::NONE};
@@ -436,6 +455,7 @@ private:
   rclcpp::Subscription<drone_interfaces::msg::PayloadState>::SharedPtr payload_state_sub_;
   rclcpp_action::Client<DropPayload>::SharedPtr drop_client_;
   rclcpp::Subscription<drone_interfaces::msg::FcuLoadStatus>::SharedPtr fcu_status_sub_;
+  rclcpp::Subscription<drone_interfaces::msg::FtsStatus>::SharedPtr fts_sub_;
   rclcpp::Publisher<drone_interfaces::msg::FcuPlan>::SharedPtr plan_pub_;
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr cmd_pub_;
   rclcpp::Publisher<drone_interfaces::msg::MissionState>::SharedPtr state_pub_;

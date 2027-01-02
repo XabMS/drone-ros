@@ -2,7 +2,7 @@
 //
 // Va en un proceso separado de mission_manager (SR-MSN-013-D). La lógica está en drone_mission/health_watch.hpp.
 //
-// Parámetros: nodes (nodos vigilados), node_timeout_s, startup_grace_s, mission_timeout_s,
+// Parámetros: nodes (nodos vigilados), watch_fts (vigila también fts_monitor), node_timeout_s, startup_grace_s, mission_timeout_s,
 //              resend_s, status_timeout_s.
 // Publica:    /drone/health/status (R-04) a 1 Hz y /fmu/in/vehicle_command (solo NAV_RETURN_TO_LAUNCH).
 // Vigila:     la llegada de los mensajes periódicos de cada nodo; los avisos al piloto los da pilot_confirm_bridge.
@@ -14,6 +14,7 @@
 
 #include "drone_interfaces/msg/active_config.hpp"
 #include "drone_interfaces/msg/fcu_load_status.hpp"
+#include "drone_interfaces/msg/fts_status.hpp"
 #include "drone_interfaces/msg/health_status.hpp"
 #include "drone_interfaces/msg/mission_state.hpp"
 #include "drone_interfaces/msg/node_health.hpp"
@@ -41,8 +42,7 @@ public:
   HealthMonitor()
   : Node("health_monitor"),
     watch_(
-      declare_parameter<std::vector<std::string>>(
-        "nodes", {"mission_manager", "config_manager", "payload_manager", "pilot_confirm_bridge", "fcu_loader"}),
+      read_nodes(),
       declare_parameter<double>("node_timeout_s", 3.0),
       declare_parameter<double>("startup_grace_s", 10.0), steady_s()),
     guard_(read_guard_params())
@@ -69,6 +69,12 @@ public:
     loader_sub_ = create_subscription<drone_interfaces::msg::FcuLoadStatus>(
       "/drone/fcu/load_status", qos,
       [this](const drone_interfaces::msg::FcuLoadStatus &) {watch_.beat("fcu_loader", steady_s());});
+    fts_sub_ = create_subscription<drone_interfaces::msg::FtsStatus>(
+      "/drone/fts/status", qos, [this](const drone_interfaces::msg::FtsStatus & m) {
+        watch_.beat("fts_monitor", steady_s());
+        fts_ = m;
+        fts_rx_s_ = steady_s();
+      });
     beat_sub_ = create_subscription<drone_interfaces::msg::NodeHealth>(
       "/drone/health/beat", qos,
       [this](const drone_interfaces::msg::NodeHealth & m) {watch_.beat(m.name, steady_s());});
@@ -88,6 +94,30 @@ public:
   }
 
 private:
+  std::vector<std::string> read_nodes()
+  {
+    auto nodes = declare_parameter<std::vector<std::string>>(
+      "nodes", {"mission_manager", "config_manager", "payload_manager", "pilot_confirm_bridge", "fcu_loader"});
+    if (declare_parameter<bool>("watch_fts", false)) {
+      nodes.push_back("fts_monitor");
+    }
+    return nodes;
+  }
+
+  /** Estado del FTS en HealthStatus. Sin datos recientes es desconocido, salvo el disparo, que queda enclavado. */
+  uint8_t fts_state() const
+  {
+    using drone_interfaces::msg::FtsStatus;
+    using drone_interfaces::msg::HealthStatus;
+    if (fts_rx_s_ <= 0.0) {
+      return HealthStatus::FTS_UNKNOWN;
+    }
+    if (fts_.state != FtsStatus::STATE_TRIGGERED && !(fts_.receiving && steady_s() - fts_rx_s_ < status_timeout_s_)) {
+      return HealthStatus::FTS_UNKNOWN;
+    }
+    return static_cast<uint8_t>(fts_.state + 1);   // HealthStatus reserva el 0 para desconocido
+  }
+
   ReturnGuardParams read_guard_params()
   {
     ReturnGuardParams p;
@@ -131,7 +161,8 @@ private:
       h.healthy = n.healthy;
       m.nodes.push_back(h);
     }
-    m.fts_state = drone_interfaces::msg::HealthStatus::FTS_UNKNOWN;  // I-08, pendiente (SR-MSN-010)
+    m.fts_state = fts_state();
+    m.fts_healthy = fts_.healthy && m.fts_state == drone_interfaces::msg::HealthStatus::FTS_ARMED;
     m.return_ordered = guard_.return_ordered();
     health_pub_->publish(m);
   }
@@ -142,11 +173,14 @@ private:
   px4_msgs::msg::VehicleStatus status_{};
   double status_rx_s_{0.0};
   bool landed_{false};
+  drone_interfaces::msg::FtsStatus fts_{};
+  double fts_rx_s_{0.0};
 
   rclcpp::Subscription<drone_interfaces::msg::MissionState>::SharedPtr mission_sub_;
   rclcpp::Subscription<drone_interfaces::msg::ActiveConfig>::SharedPtr config_sub_;
   rclcpp::Subscription<drone_interfaces::msg::PayloadState>::SharedPtr payload_sub_;
   rclcpp::Subscription<drone_interfaces::msg::FcuLoadStatus>::SharedPtr loader_sub_;
+  rclcpp::Subscription<drone_interfaces::msg::FtsStatus>::SharedPtr fts_sub_;
   rclcpp::Subscription<drone_interfaces::msg::NodeHealth>::SharedPtr beat_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleStatus>::SharedPtr status_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleLandDetected>::SharedPtr land_sub_;

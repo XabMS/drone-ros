@@ -92,6 +92,12 @@ std::vector<std::string> MissionStateMachine::preflight_blockers(const Inputs & 
   if (p_.require_fcu_load && !in.fcu_load_ok) {
     b.emplace_back("geovalla, misión y parámetros sin verificar en PX4 (fcu_loader)");
   }
+  if (p_.require_fts && !in.fts_healthy) {
+    b.emplace_back("FTS sin armar, no sano o con otro volumen de contingencia (fts_monitor)");
+  }
+  if (p_.require_fts && !in.fts_link_ok) {
+    b.emplace_back("el FTS no recibe a su emisor de tierra");
+  }
   if (!p_.simulated_drop) {
     if (!in.payload_ready) {
       b.emplace_back("payload_manager no disponible");
@@ -287,9 +293,21 @@ Command MissionStateMachine::step(const Inputs & in)
       transition(State::COMPLETED, normal_end ? "aterrizado y desarmado en el hub" : "desarmado inesperado en vuelo", now);
       return Command{};
     }
+    if (p_.require_fts && in.fts_triggered) {
+      transition(State::CONTINGENCY, "FTS disparado: motores cortados", now);
+      return Command{};
+    }
     if (in.failsafe && state_ != State::RETURN) {
       transition(State::CONTINGENCY, "failsafe de PX4: PX4 toma el control", now);
       return Command{};
+    }
+    if (!p_.require_fts || in.fts_healthy) {
+      fts_bad_since_s_ = -1.0;
+    } else if (fts_bad_since_s_ < 0.0) {
+      fts_bad_since_s_ = now;
+    } else if (state_ != State::RETURN && now - fts_bad_since_s_ > p_.fts_fail_s) {
+      aborted_ = true;
+      transition(State::RETURN, "FTS no sano en vuelo: regreso", now);
     }
     if (!mode_is_expected(in.nav_state)) {
       if (mode_bad_since_s_ < 0.0) {
@@ -357,8 +375,12 @@ Command MissionStateMachine::step(const Inputs & in)
       break;
 
     case State::ARMING:
-      if (in.armed && in.home_valid) {
+      if (p_.require_fts && !in.fts_healthy) {
+        // Si PX4 ya armó, desarma solo al no despegar (COM_DISARM_PRFLT)
+        transition(State::PREFLIGHT, "FTS no sano antes del despegue", now);
+      } else if (in.armed && in.home_valid) {
         transition(State::TAKEOFF, "armado y con home", now);
+        fts_bad_since_s_ = -1.0;
         leg_timeout_ = p_.takeoff_timeout_s;
       } else if (now - state_entry_s_ > p_.arming_timeout_s) {
         // Si armó pero no llegó el home, PX4 desarma solo al no despegar (COM_DISARM_PRFLT).

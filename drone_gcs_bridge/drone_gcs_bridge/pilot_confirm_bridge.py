@@ -6,6 +6,7 @@ Solo traduce: la decisión de soltar sigue en payload_manager (que pide su propi
   en el enlace LTE) y, al terminar la suelta, su resultado. Emite también la fase como NAMED_VALUE_INT.
 - Emite el latido del companion que vigila PX4, solo mientras mission_manager publica su estado (SR-MSN-006).
 - Avisa al piloto de los nodos que health_monitor da por inactivos y del regreso que ordena (SR-MSN-009).
+- Avisa al piloto de los cambios del FTS y emite su estado como NAMED_VALUE_INT (SR-MSN-010, SR-GND-001).
 - Recibe MAV_CMD_USER_1 dirigido al componente 191, lo valida contra la zona anunciada y llama a
   payload_manager ~/confirm. Responde con COMMAND_ACK.
 
@@ -17,7 +18,7 @@ import time
 from typing import Dict, Optional
 
 import rclpy
-from drone_interfaces.msg import HealthStatus, MissionState, NodeHealth, PayloadState
+from drone_interfaces.msg import FtsStatus, HealthStatus, MissionState, NodeHealth, PayloadState
 from drone_interfaces.srv import ConfirmDrop
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -54,6 +55,10 @@ class PilotConfirmBridge(Node):
         self.create_subscription(
             HealthStatus, '/drone/health/status', self.on_health,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE))
+        self.fts: Optional[logic.FtsView] = None
+        self.create_subscription(
+            FtsStatus, '/drone/fts/status', self.on_fts,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE))
         self.beat_pub = self.create_publisher(NodeHealth, '/drone/health/beat', 1)
         self.confirm_client = self.create_client(ConfirmDrop, '/payload_manager/confirm')
         self.create_timer(0.05, self.poll)
@@ -81,6 +86,13 @@ class PilotConfirmBridge(Node):
             self.link.send_statustext('REGRESO: mission_manager inactivo', SEVERITY_WARNING)
         self.return_ordered = msg.return_ordered
 
+    def on_fts(self, msg: FtsStatus) -> None:
+        view = logic.FtsView(msg.state if msg.receiving or msg.state == logic.FTS_TRIGGERED else logic.FTS_UNKNOWN,
+                             msg.cause, msg.healthy, msg.reason, msg.link_ok)
+        for text, warning in logic.fts_changes(self.fts, view):
+            self.link.send_statustext(text, SEVERITY_WARNING if warning else SEVERITY_INFO)
+        self.fts = view
+
     def report_nodes(self, nodes: Dict[str, bool]) -> None:
         for text, warning in logic.health_changes(self.nodes_ok, nodes):
             self.link.send_statustext(text, SEVERITY_WARNING if warning else SEVERITY_INFO)
@@ -99,6 +111,8 @@ class PilotConfirmBridge(Node):
             self.report_nodes({'health_monitor': False})
         self.beat_pub.publish(NodeHealth(name='pilot_confirm_bridge', healthy=True))
         self.link.send_phase(self.view.phase if self.view is not None else logic.PHASE_IDLE)
+        if self.fts is not None:
+            self.link.send_fts_state(self.fts.state)
         waiting = self.view is not None and self.view.phase == logic.PHASE_WAITING_CONFIRMATION
         if waiting and time.monotonic() - self.last_announce_s >= self.announce_period_s:
             self.announce()

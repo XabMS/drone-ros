@@ -17,6 +17,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FcuParam.msg"
   "msg/FcuPlan.msg"
   "msg/FcuLoadStatus.msg"
+  "msg/FtsStatus.msg"
   "srv/MissionCommand.srv"
   "srv/ConfirmDrop.srv"
   "action/DropPayload.action"

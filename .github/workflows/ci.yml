@@ -65,16 +65,27 @@ jobs:
           colcon build --event-handlers console_cohesion+ --cmake-args -DCMAKE_BUILD_TYPE=Release
         shell: bash
 
+      # Lógica del FTS (IDAL B): todas las ramas ejecutadas por sus tests (DOC-09 §3). Sin ROS, con CMake puro
+      - name: Cobertura del FTS
+        run: |
+          sudo apt-get install -y --no-install-recommends libgtest-dev gcovr
+          cmake -S ws/src/drone-ros/drone_fts -B fts_cov -DDRONE_FTS_COVERAGE=ON -DCMAKE_DISABLE_FIND_PACKAGE_ament_cmake=ON
+          cmake --build fts_cov -j"$(nproc)"
+          ./fts_cov/drone_fts_test
+          gcovr -r ws/src/drone-ros/drone_fts --filter 'ws/src/drone-ros/drone_fts/src/' --exclude-throw-branches \
+            --branches --fail-under-line 100 --fail-under-branch 100 fts_cov
+        shell: bash
+
       # drone_s1_demo no tiene tests (pytest sale con código 5 sin colectar nada), igual que en check_native.sh
       - name: Tests (colcon test)
         run: |
           source /opt/ros/jazzy/setup.bash
           source px4_msgs_ws/install/setup.bash
           cd ws
-          colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader --event-handlers console_direct+
+          colcon test --packages-select drone_core drone_mission drone_payload drone_gcs_bridge drone_fcu_loader drone_fts --event-handlers console_direct+
           colcon test-result --verbose | tee test_result.txt
         shell: bash
 
-      - name: Comprobar 209 tests correctos
+      - name: Comprobar 266 tests correctos
         run: |
-          grep -E "^Summary: 209 tests, 0 errors, 0 failures, 0 skipped$" ws/test_result.txt
+          grep -E "^Summary: 266 tests, 0 errors, 0 failures, 0 skipped$" ws/test_result.txt

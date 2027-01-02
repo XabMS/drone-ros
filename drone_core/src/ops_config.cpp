@@ -83,6 +83,7 @@ void parse_geojson(const std::string & text, OpsConfig & cfg, std::vector<std::s
       cfg.max_height_agl_m = std::fmin(cfg.max_height_agl_m, prop_num(props, "max_alt_m", 120.0));
     } else if (role == "contingency_volume" && type == "Polygon") {
       cfg.contingency_volume = parse_ring(coords.at(0));
+      cfg.contingency_max_alt_m = prop_num(props, "max_alt_m", 0.0);
     } else if (role == "corridor" && type == "LineString") {
       cfg.corridors.push_back(Corridor{id, parse_ring(coords), prop_num(props, "width_m", 0.0)});
     } else if (role == "drop_zone" && type == "Point") {
@@ -158,6 +159,30 @@ uint32_t drop_zone_hash(const DropZone & dz)
   return crc32(canon);
 }
 
+std::string contingency_payload(const OpsConfig & cfg)
+{
+  std::vector<LatLon> ring = cfg.contingency_volume;
+  if (ring.size() > 1 && ring.front().lat_deg == ring.back().lat_deg && ring.front().lon_deg == ring.back().lon_deg) {
+    ring.pop_back();
+  }
+  std::string out;
+  const auto put = [&out](double scaled) {
+      const double bounded = std::isfinite(scaled) ? std::fmax(-2147483647.0, std::fmin(2147483647.0, scaled)) : 0.0;
+      const uint32_t v = static_cast<uint32_t>(static_cast<int32_t>(std::lround(bounded)));
+      for (unsigned shift = 0; shift < 32; shift += 8) {
+        out.push_back(static_cast<char>((v >> shift) & 0xFFU));
+      }
+    };
+  out.push_back(1);
+  out.push_back(static_cast<char>(static_cast<unsigned char>(ring.size())));
+  put((cfg.hub_alt_m + cfg.contingency_max_alt_m) * 1e3);
+  for (const LatLon & p : ring) {
+    put(p.lat_deg * 1e7);
+    put(p.lon_deg * 1e7);
+  }
+  return out;
+}
+
 OpsLoadResult load_ops_config(const std::string & ops_dir, const std::string & city)
 {
   return load_ops_config(ops_dir + "/" + city + ".yaml");
@@ -205,11 +230,7 @@ OpsLoadResult load_ops_config(const std::string & yaml_path)
 
   OpsConfig & c = r.config;
   c.ops_hash = crc32(yaml_text + geojson_text);
-  std::string canon;
-  for (const LatLon & p : c.contingency_volume) {
-    canon += fmt7(p.lat_deg) + "," + fmt7(p.lon_deg) + ";";
-  }
-  c.contingency_hash = crc32(canon);
+  c.contingency_hash = crc32(contingency_payload(c));
 
   for (const std::string & e : validate_ops_config(c)) {
     r.errors.push_back(e);
@@ -246,6 +267,12 @@ std::vector<std::string> validate_ops_config(const OpsConfig & c)
   if (!ring_valid(c.contingency_volume)) {
     e.push_back("Volumen de contingencia ausente o no válido");
     return e;
+  }
+  if (c.contingency_volume.size() > kMaxContingencyVertices) {
+    e.push_back("El volumen de contingencia tiene demasiados vértices para el FTS (32 como máximo)");
+  }
+  if (!(c.contingency_max_alt_m > c.max_height_agl_m && c.contingency_max_alt_m <= 500.0)) {
+    e.push_back("max_alt_m del volumen de contingencia debe superar la altura máxima de la operación (y no pasar de 500 m)");
   }
 
   const LocalProjection proj(c.hub);

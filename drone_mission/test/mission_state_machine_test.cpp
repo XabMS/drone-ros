@@ -40,6 +40,9 @@ public:
   bool payload_ready{true};
   bool drop_guard_ok{true};
   bool fcu_load_ok{true};
+  bool fts_healthy{true};
+  bool fts_link_ok{true};
+  bool fts_triggered{false};
   DropResult drop_result{DropResult::NONE};   ///< Lo fija el test para simular la respuesta de payload_manager
   double speed_mps{8.0};
   double e{0.0}, n{0.0}, h{0.0};  // posición local y altura relativa
@@ -144,6 +147,9 @@ public:
     in.payload_ready = payload_ready;
     in.drop_guard_ok = drop_guard_ok;
     in.fcu_load_ok = fcu_load_ok;
+    in.fts_healthy = fts_healthy;
+    in.fts_link_ok = fts_link_ok;
+    in.fts_triggered = fts_triggered;
     in.drop_result = drop_result;
     return in;
   }
@@ -762,4 +768,109 @@ TEST(MissionStateMachineFcuLoad, LosingTheVerificationInFlightDoesNotInterruptTh
   hx.v.fcu_load_ok = false;
   hx.run_until([] {return false;}, 5.0);
   EXPECT_EQ(hx.sm.state(), State::CRUISE);
+}
+
+// --- FTS (SR-MSN-010, SR-MSN-015-D, hito S5) -----------------------------------------------------
+
+TEST(MissionStateMachineFts, StartBlockedWithoutAHealthyFtsOrItsLink)
+{
+  Harness hx;
+  std::string msg;
+  hx.v.fts_healthy = false;
+  hx.tick();
+  EXPECT_FALSE(hx.sm.request_start(msg));
+  EXPECT_NE(msg.find("FTS sin armar"), std::string::npos) << msg;
+  hx.v.fts_healthy = true;
+  hx.v.fts_link_ok = false;
+  hx.tick();
+  EXPECT_FALSE(hx.sm.request_start(msg));
+  EXPECT_NE(msg.find("emisor"), std::string::npos) << msg;
+  hx.v.fts_link_ok = true;
+  hx.tick();
+  EXPECT_TRUE(hx.sm.request_start(msg)) << msg;
+}
+
+TEST(MissionStateMachineFts, NotRequiredWhenDisabled)
+{
+  Params p = sim_params();
+  p.require_fts = false;
+  Harness hx(p);
+  hx.v.fts_healthy = hx.v.fts_link_ok = false;
+  hx.v.fts_triggered = true;
+  hx.tick();
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::COMPLETED, 400.0));
+  EXPECT_EQ(hx.sm.result(), Result::COMPLETED);
+}
+
+TEST(MissionStateMachineFts, FailureInAnyFlightPhaseReturnsToTheHub)
+{
+  for (const State phase : {State::TAKEOFF, State::CRUISE, State::APPROACH, State::DROP}) {
+    Harness hx;
+    hx.start();
+    ASSERT_TRUE(hx.run_until_state(phase, 300.0));
+    hx.v.fts_healthy = false;
+    const double failed = hx.t;
+    ASSERT_TRUE(hx.run_until_state(State::RETURN, 5.0)) << to_string(phase);
+    EXPECT_LE(hx.t - failed, 1.5);
+    EXPECT_NE(hx.sm.cause().find("FTS"), std::string::npos);
+    EXPECT_TRUE(hx.run_until_state(State::COMPLETED, 300.0));
+    EXPECT_EQ(hx.sm.result(), Result::ABORTED);
+  }
+}
+
+TEST(MissionStateMachineFts, ShortFailureOrLinkLossDoesNotInterruptTheMission)
+{
+  Harness hx;
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::CRUISE, 100.0));
+  hx.v.fts_link_ok = false;
+  for (int i = 0; i < 3; ++i) {
+    hx.v.fts_healthy = false;
+    hx.run_until([] {return false;}, 0.8);
+    hx.v.fts_healthy = true;
+    hx.run_until([] {return false;}, 0.3);
+  }
+  EXPECT_EQ(hx.sm.state(), State::CRUISE);
+}
+
+TEST(MissionStateMachineFts, FailureBeforeTakeoffCancelsTheStart)
+{
+  Harness hx;
+  hx.v.refuse_arm = true;
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::ARMING, 5.0));
+  hx.v.fts_healthy = false;
+  hx.tick();
+  EXPECT_EQ(hx.sm.state(), State::PREFLIGHT);
+  EXPECT_NE(hx.sm.cause().find("FTS"), std::string::npos);
+}
+
+TEST(MissionStateMachineFts, FailureWhileReturningKeepsReturning)
+{
+  Harness hx;
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::RETURN, 300.0));
+  const std::string cause = hx.sm.cause();
+  hx.v.fts_healthy = false;
+  hx.run_until([] {return false;}, 3.0);
+  EXPECT_EQ(hx.sm.state(), State::RETURN);
+  EXPECT_EQ(hx.sm.cause(), cause);
+  ASSERT_TRUE(hx.run_until_state(State::COMPLETED, 300.0));
+  EXPECT_EQ(hx.sm.result(), Result::COMPLETED);
+}
+
+TEST(MissionStateMachineFts, TriggerStopsSendingOrders)
+{
+  Harness hx;
+  hx.start();
+  ASSERT_TRUE(hx.run_until_state(State::CRUISE, 100.0));
+  hx.v.fts_healthy = false;
+  hx.v.fts_triggered = true;
+  hx.tick();
+  EXPECT_EQ(hx.sm.state(), State::CONTINGENCY);
+  EXPECT_NE(hx.sm.cause().find("FTS disparado"), std::string::npos);
+  for (int i = 0; i < 50; ++i) {
+    EXPECT_EQ(hx.sm.step(hx.v.inputs(hx.t += 0.1)).type, CommandType::NONE);
+  }
 }
